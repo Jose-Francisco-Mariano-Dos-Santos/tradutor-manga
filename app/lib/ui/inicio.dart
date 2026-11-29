@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../dados/biblioteca.dart';
 import '../nucleo/motor.dart';
 import '../nucleo/texto.dart';
+import '../servicos/arquivos.dart';
 import '../servicos/processador.dart';
 import 'config.dart';
 import 'leitor.dart';
@@ -72,7 +73,7 @@ class Inicio extends StatelessWidget {
   }
 
   Future<void> _novo(BuildContext context) async {
-    final cfg = await showModalBottomSheet<(Config, String)>(
+    final cfg = await showModalBottomSheet<(Config, String, String)>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
@@ -86,8 +87,12 @@ class Inicio extends StatelessWidget {
     if (arquivos.isEmpty || !context.mounted) return;
     final aviso = ScaffoldMessenger.of(context);
     aviso.showSnackBar(const SnackBar(content: Text('Copiando as páginas...')));
+    final datas = await datasDosArquivos(arquivos);
     final cap = await processador.bib.importar(
-        cfg.$2, [for (final f in arquivos) Entrada(f.name, f.readAsBytes, f.path)], cfg.$1);
+        cfg.$2,
+        [for (final (i, f) in arquivos.indexed) Entrada(f.name, f.readAsBytes, f.path, datas[i])],
+        cfg.$1,
+        ordemPaginas: cfg.$3);
     aviso.hideCurrentSnackBar();
     if (cap == null) {
       aviso.showSnackBar(const SnackBar(content: Text('Nenhuma imagem válida nos arquivos escolhidos.')));
@@ -145,6 +150,7 @@ class _NovoCapitulo extends StatefulWidget {
 class _NovoCapituloState extends State<_NovoCapitulo> {
   late String de = widget.inicial.origem, para = widget.inicial.destino;
   late String estilo = widget.inicial.estilo, sfx = widget.inicial.sfx;
+  String ordemPaginas = 'auto';
   final nome = TextEditingController();
 
   Widget _campo(String rotulo, String valor, Map<String, String> opcoes, ValueChanged<String> mudar) => Padding(
@@ -172,6 +178,7 @@ class _NovoCapituloState extends State<_NovoCapitulo> {
           _campo('Traduzir para', para, destinos, (v) => para = v),
           _campo('Estilo das letras', estilo, estilos, (v) => estilo = v),
           _campo('Onomatopeias e texto no desenho', sfx, modosSfx, (v) => sfx = v),
+          _campo('Ordem das páginas (imagens soltas)', ordemPaginas, ordensPaginas, (v) => ordemPaginas = v),
           TextField(
             controller: nome,
             decoration: const InputDecoration(labelText: 'Nome do capítulo (opcional)', border: OutlineInputBorder()),
@@ -181,7 +188,7 @@ class _NovoCapituloState extends State<_NovoCapitulo> {
             icon: const Icon(Icons.photo_library_outlined),
             label: const Text('Escolher páginas'),
             onPressed: () => Navigator.pop(
-                context, (Config(origem: de, destino: para, estilo: estilo, sfx: sfx), nome.text.trim())),
+                context, (Config(origem: de, destino: para, estilo: estilo, sfx: sfx), nome.text.trim(), ordemPaginas)),
           ),
         ],
       ),

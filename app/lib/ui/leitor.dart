@@ -40,6 +40,7 @@ class Leitor extends StatelessWidget {
                 itemBuilder: (_) => [
                   if (!c.ativo && c.falhas > 0) const PopupMenuItem(value: 'falhas', child: Text('Tentar de novo as falhas')),
                   if (!c.ativo) const PopupMenuItem(value: 'tudo', child: Text('Refazer o capítulo todo')),
+                  if (!c.ativo) const PopupMenuItem(value: 'ordem', child: Text('Ordem das páginas…')),
                   const PopupMenuItem(value: 'cbz', child: Text('Exportar .cbz')),
                   const PopupMenuItem(value: 'apagar', child: Text('Apagar capítulo')),
                 ],
@@ -96,6 +97,30 @@ class Leitor extends StatelessWidget {
         processador.refazer(c, tudo: false);
       case 'tudo':
         processador.refazer(c, tudo: true);
+      case 'ordem':
+        final modo = await showDialog<String>(
+          context: context,
+          builder: (_) => SimpleDialog(
+            title: const Text('Ordem das páginas'),
+            children: [
+              for (final e in ordensPaginas.entries)
+                ListTile(
+                  title: Text(e.value),
+                  subtitle: e.key == 'auto' ? const Text('nome se tiver número; senão hora do download') : null,
+                  trailing: c.ordemPaginas == e.key ? const Icon(Icons.check) : null,
+                  onTap: () => Navigator.pop(context, e.key),
+                ),
+            ],
+          ),
+        );
+        if (modo == null || !context.mounted) return;
+        final aviso = ScaffoldMessenger.of(context);
+        try {
+          final usado = processador.reordenarPaginas(c, modo);
+          aviso.showSnackBar(SnackBar(content: Text('Páginas em ordem: ${ordensPaginas[usado] ?? usado}')));
+        } on StateError catch (e) {
+          aviso.showSnackBar(SnackBar(content: Text(e.message)));
+        }
       case 'cbz':
         final f = await processador.exportar(c);
         await SharePlus.instance.share(ShareParams(files: [XFile(f.path)]));

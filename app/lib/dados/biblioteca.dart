@@ -123,6 +123,77 @@ List<Capitulo> ordenarCapitulos(Iterable<Capitulo> caps, String modo) {
   return caps.toList()..sort(cmp);
 }
 
+/// Critérios de ordem das PÁGINAS de um capítulo enviado como imagens soltas.
+const ordensPaginas = {
+  'auto': 'Automática',
+  'nome': 'Nome do arquivo',
+  'data': 'Hora do download',
+  'selecao': 'Ordem em que escolhi',
+};
+
+/// Dados de um arquivo escolhido, guardados para dar para reordenar depois.
+class InfoArquivo {
+  final String nome;
+  final int? data; // milissegundos (modificação ≈ download); null = desconhecida
+  final int selecao; // posição na seleção
+  const InfoArquivo(this.nome, this.data, this.selecao);
+  List<Object?> toJson() => [nome, data, selecao];
+  factory InfoArquivo.fromJson(List j) => InfoArquivo(j[0] as String, j[1] as int?, j[2] as int);
+}
+
+final _nomeAleatorio = RegExp(r'[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}|[0-9a-f]{16,}|^[0-9a-z_-]{20,}$', caseSensitive: false);
+
+String _semExt(String n) {
+  final b = n.split('/').last;
+  final i = b.lastIndexOf('.');
+  return i > 0 ? b.substring(0, i) : b;
+}
+
+/// O nome diz a ordem? Todos com número de página, números diferentes e
+/// sem cara de nome aleatório (UUID/hash de site, que embaralha as páginas).
+bool nomesTemOrdem(List<String> nomes) {
+  if (nomes.length < 2) return true;
+  final numeros = <String>{};
+  for (final n in nomes) {
+    final b = _semExt(n);
+    if (_nomeAleatorio.hasMatch(b)) return false;
+    final m = RegExp(r'\d+').allMatches(b).toList();
+    if (m.isEmpty) return false;
+    numeros.add(m.last[0]!.replaceFirst(RegExp(r'^0+(?=\d)'), ''));
+  }
+  return numeros.length == nomes.length;
+}
+
+/// Ordem das páginas: devolve os arquivos ordenados e o critério usado
+/// (no 'auto': nome se ele tem ordem; senão hora do download; senão seleção).
+(List<InfoArquivo>, String) ordenarPaginas(List<InfoArquivo> arqs, String modo) {
+  var usado = modo;
+  if (modo == 'auto') {
+    final datas = {for (final a in arqs) a.data};
+    usado = nomesTemOrdem([for (final a in arqs) a.nome])
+        ? 'nome'
+        : (!datas.contains(null) && datas.length == arqs.length ? 'data' : 'selecao');
+  }
+  int sel(InfoArquivo a, InfoArquivo b) => a.selecao.compareTo(b.selecao);
+  final r = [...arqs];
+  switch (usado) {
+    case 'nome':
+      r.sort((a, b) {
+        final c = compararNatural(a.nome, b.nome);
+        return c != 0 ? c : sel(a, b);
+      });
+    case 'data':
+      r.sort((a, b) {
+        final c = (a.data ?? 1 << 62).compareTo(b.data ?? 1 << 62);
+        return c != 0 ? c : sel(a, b);
+      });
+    default:
+      usado = 'selecao';
+      r.sort(sel);
+  }
+  return (r, usado);
+}
+
 class Capitulo {
   final Directory dir;
   late Config cfg;
@@ -133,6 +204,8 @@ class Capitulo {
   Map<String, int> versao = {};
   double criado = 0;
   String origem = ''; // nome do arquivo escolhido (o .cbz ou a 1ª imagem)
+  Map<String, InfoArquivo> arquivos = {}; // página -> arquivo de onde veio
+  String ordemPaginas = ''; // critério usado ('' = capítulo antigo, sem os dados)
 
   Capitulo(this.dir) {
     try {
@@ -145,6 +218,10 @@ class Capitulo {
       versao = (j['versao'] as Map? ?? {}).cast<String, int>();
       criado = (j['criado'] as num? ?? 0).toDouble();
       origem = j['origem'] as String? ?? '';
+      arquivos = {
+        for (final e in (j['arquivos'] as Map? ?? {}).entries) e.key as String: InfoArquivo.fromJson(e.value as List)
+      };
+      ordemPaginas = j['ordemPaginas'] as String? ?? '';
     } catch (_) {
       cfg = const Config();
     }
@@ -187,6 +264,8 @@ class Capitulo {
       'versao': versao,
       'criado': criado,
       'origem': origem,
+      'arquivos': {for (final e in arquivos.entries) e.key: e.value.toJson()},
+      'ordemPaginas': ordemPaginas,
     }), flush: true);
     tmp.renameSync('${dir.path}/estado.json');
   }
@@ -197,7 +276,8 @@ class Entrada {
   final String nome;
   final Future<Uint8List> Function() ler;
   final String? caminho; // arquivo local (zip lido em fluxo, sem carregar tudo)
-  Entrada(this.nome, this.ler, [this.caminho]);
+  final int? data; // modificação do arquivo original (≈ hora do download), ms
+  Entrada(this.nome, this.ler, [this.caminho, this.data]);
 }
 
 class Biblioteca {
@@ -254,14 +334,15 @@ class Biblioteca {
 
   /// Cria o capítulo copiando as páginas (imagens soltas em ordem natural,
   /// depois o conteúdo de .zip/.cbz na ordem do arquivo).
-  Future<Capitulo?> importar(String nome, List<Entrada> entradas, Config cfg) async {
+  /// [ordemPaginas]: critério para imagens soltas ([ordensPaginas]).
+  Future<Capitulo?> importar(String nome, List<Entrada> entradas, Config cfg, {String ordemPaginas = 'auto'}) async {
     File('${raiz.path}/ultima_config.json').writeAsStringSync(jsonEncode(cfg.toJson()));
     // fontes preguiçosas: cada página é lida e gravada na hora (um .cbz de
     // centenas de MB nunca fica inteiro na memória)
-    final soltas = <(String, Future<Uint8List?> Function())>[];
-    final deZip = <(String, Future<Uint8List?> Function())>[];
+    final soltas = <(InfoArquivo, Future<Uint8List?> Function())>[];
+    final deZip = <(InfoArquivo, Future<Uint8List?> Function())>[];
     final abertos = <InputFileStream>[];
-    for (final e in entradas) {
+    for (final (i, e) in entradas.indexed) {
       final ext = _ext(e.nome);
       if (ext == '.zip' || ext == '.cbz') {
         Archive arq;
@@ -275,17 +356,21 @@ class Biblioteca {
         final itens = arq.files
             .where((f) => f.isFile && extensoesImagem.contains(_ext(f.name)) && !f.name.contains('__MACOSX') &&
                 !f.name.split('/').last.startsWith('.'))
-            .toList()
-          ..sort((a, b) => compararNatural(a.name, b.name));
-        for (final f in itens) {
-          deZip.add((f.name, () async => f.readBytes()));
+            .toList();
+        // dentro do .cbz: pelo nome se ele tem ordem; senão, a ordem do próprio arquivo
+        if (nomesTemOrdem([for (final f in itens) f.name])) {
+          itens.sort((a, b) => compararNatural(a.name, b.name));
+        }
+        for (final (j, f) in itens.indexed) {
+          deZip.add((InfoArquivo(f.name, f.lastModDateTime.millisecondsSinceEpoch, i * 100000 + j), () async => f.readBytes()));
         }
       } else if (extensoesImagem.contains(ext)) {
-        soltas.add((e.nome, () async => await e.ler()));
+        soltas.add((InfoArquivo(e.nome, e.data, i), () async => await e.ler()));
       }
     }
-    soltas.sort((a, b) => compararNatural(a.$1, b.$1));
-    final todas = [...soltas, ...deZip];
+    final (ordenadas, usado) = ordenarPaginas([for (final s in soltas) s.$1], ordemPaginas);
+    final lerDe = {for (final s in soltas) s.$1: s.$2};
+    final todas = [for (final a in ordenadas) (a, lerDe[a]!), ...deZip];
     if (todas.isEmpty) return null;
     var base = nome.replaceAll(RegExp(r'[^\w\- ]', unicode: true), '').trim();
     if (base.isEmpty) base = 'Capítulo ${capitulos().length + 1}';
@@ -302,7 +387,7 @@ class Biblioteca {
     cap.origem = ([for (final e in entradas) e.nome]..sort(compararNatural)).firstOrNull ?? '';
     final largura = todas.length < 1000 ? 3 : 5;
     var n = 0;
-    for (final (_, ler) in todas) {
+    for (final (info, ler) in todas) {
       final bytes = await ler();
       final d = bytes == null ? null : dimensoes(bytes);
       if (d == null) continue; // não é imagem
@@ -310,7 +395,9 @@ class Biblioteca {
       cap.orig(k).writeAsBytesSync(bytes!);
       cap.dims[k] = [d.$1, d.$2];
       cap.paginas[k] = 'pendente';
+      cap.arquivos[k] = info;
     }
+    cap.ordemPaginas = soltas.isEmpty ? 'arquivo' : usado;
     for (final f in abertos) {
       await f.close();
     }
@@ -321,6 +408,50 @@ class Biblioteca {
     cap.status = 'fila';
     cap.salvar();
     return cap;
+  }
+
+  /// Reordena as páginas de um capítulo já importado (sem importar de novo).
+  /// Renomeia original, OCR e traduzidas juntos; nada é refeito.
+  /// Devolve o critério usado; lança [StateError] em capítulo sem os dados
+  /// dos arquivos (importado antes da 1.3.0).
+  String reordenarPaginas(Capitulo c, String modo) {
+    if (c.arquivos.length != c.paginas.length) {
+      throw StateError('capítulo importado antes da versão 1.3.0: importe de novo para escolher a ordem');
+    }
+    final antigas = c.chaves;
+    final porInfo = {for (final k in antigas) c.arquivos[k]!: k};
+    final (ordenadas, usado) = ordenarPaginas([for (final k in antigas) c.arquivos[k]!], modo);
+    final novaDe = {for (final (i, a) in ordenadas.indexed) porInfo[a]!: antigas[i]};
+    // 1º tudo para nomes temporários, depois para os finais (sem colisão)
+    final arquivosDe = <String, List<(File, String)>>{};
+    for (final k in antigas) {
+      final nk = novaDe[k]!;
+      arquivosDe[k] = [
+        (c.orig(k), '${c.dir.path}/orig/$nk.img'),
+        (File('${c.dir.path}/ocr/$k.json'), '${c.dir.path}/ocr/$nk.json'),
+        for (final (i, f) in c.arquivosTraduzidos(k).indexed) (f, '${c.dir.path}/${nk}_$i.jpg'),
+      ];
+    }
+    final temporarios = <(File, String)>[];
+    for (final lista in arquivosDe.values) {
+      for (final (f, destino) in lista) {
+        if (f.existsSync()) temporarios.add((f.renameSync('${f.path}.reordenando'), destino));
+      }
+    }
+    for (final (f, destino) in temporarios) {
+      f.renameSync(destino);
+    }
+    Map<String, T> remap<T>(Map<String, T> m) => {for (final e in m.entries) novaDe[e.key] ?? e.key: e.value};
+    c.paginas = remap(c.paginas);
+    c.dims = remap(c.dims);
+    c.tiles = remap(c.tiles);
+    c.arquivos = remap(c.arquivos);
+    // toda página muda de versão: o leitor não mostra a imagem velha do cache
+    final antes = c.versao;
+    c.versao = {for (final k in c.paginas.keys) k: (antes[k] ?? 0) + 1};
+    c.ordemPaginas = usado;
+    c.salvar();
+    return usado;
   }
 
   void apagar(Capitulo c) {

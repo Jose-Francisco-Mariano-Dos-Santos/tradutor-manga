@@ -71,7 +71,7 @@ void main() {
     final cap = await bib.importar('Meu Cap: 1!', [
       Entrada('10.png', () async => png(10, 10)),
       Entrada('2.png', () async => png(20, 20)),
-      Entrada('quebrada.png', () async => Uint8List.fromList([1, 2, 3])),
+      Entrada('quebrada 99.png', () async => Uint8List.fromList([1, 2, 3])),
       Entrada('cap.cbz', zipFile.readAsBytes, zipFile.path),
     ], const Config(origem: 'ja', destino: 'es'));
     expect(cap, isNotNull);

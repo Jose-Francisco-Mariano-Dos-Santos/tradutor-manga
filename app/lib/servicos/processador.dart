@@ -111,6 +111,14 @@ class Processador extends ChangeNotifier {
     }
   }
 
+  /// Reordena as páginas de um capítulo parado. Devolve o critério usado.
+  String reordenarPaginas(Capitulo c, String modo) {
+    if (c.ativo) throw StateError('espere o capítulo terminar de traduzir');
+    final usado = bib.reordenarPaginas(c, modo);
+    notifyListeners();
+    return usado;
+  }
+
   /// Muda o critério de ordem da lista (salvo) e atualiza as telas.
   void mudarOrdem(String modo) {
     bib.ordem = modo;
