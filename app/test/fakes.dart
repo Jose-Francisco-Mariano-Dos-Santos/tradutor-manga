@@ -199,6 +199,11 @@ class AmbienteFalso implements Ambiente {
     return Tradutor(de, para, cache, modelos: modelos, motor: (_, _) => motor, online: online);
   }
 
+  /// Relógio dos testes de estatística.
+  DateTime relogio = DateTime(2026, 11, 29, 12);
+  @override
+  DateTime agora() => relogio;
+
   @override
   Preferencias criarPreferencias(Directory dados) =>
       Preferencias(File('${dados.path}/tradutores.json'), cofre, cliente: () => cliente);

@@ -1,3 +1,11 @@
+# Fase 5 — Perfil e estatísticas (checklist) — concluída (app 1.7.0)
+
+- [x] `lib/dados/perfil.dart` — Perfil (nome, descrição, foto, criado) e Eventos (eventos.jsonl, resumo por faixa)
+- [x] Esteira: traduzido (uma vez), favoritado, compartilhado; leitor: lido = 90% das páginas vistas
+- [x] `lib/ui/perfil.dart` — foto em círculo (animada), editar, faixas 1/7/30/365/tudo
+- [x] Testes com relógio falso (limites das faixas), registro, tela (`perfil_test.dart`, 5)
+- [x] testar.sh, release, docs, commit + tag
+
 # Fase 4 — Mais formatos de entrada (checklist) — concluída (app 1.6.0)
 
 - [x] `lib/dados/pdf.dart` — imagens do PDF em Dart puro (árvore de páginas, objstm, JPEG/Flate/hex/A85, paleta, CMYK)

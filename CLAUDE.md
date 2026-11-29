@@ -77,6 +77,7 @@ tradutor-manga/
     │   │   ├── processador.dart esteira: Ambiente/Trilha/Ocr (injetáveis), fila, prioridade da página na tela,
     │   │   │                    falhas por etapa, avisos, alerta do capítulo (idioma trocado, página pequena),
     │   │   │                    mudarIdioma, refazer, apagar, paraLixeira/restaurar/esvaziarLixeira, organizar,
+    │   │   │                    favoritar, marcarVista (lido = 90%), perfil/eventos,
     │   │   │                    exportarPasta, ordem, reordenarPaginas
     │   │   ├── trabalhador.dart isolate de trabalho (OpenCV): abrir/analisar/finalizar/compor; decodificar;
     │   │   │                    gravarTiles (JPEG ≤ 4000 px); inpaint TELEA; dicionário por idioma
@@ -96,6 +97,8 @@ tradutor-manga/
     │   │   ├── render.dart      desenha o texto na GPU (PictureRecorder) em camadas pequenas
     │   │   └── arquivos.dart    escolherArquivos (Android: canal nativo com hora do download), limparCopias
     │   ├── dados/
+    │   │   ├── perfil.dart      Perfil (perfil.json + foto), Eventos (eventos.jsonl só de acréscimo: lido, traduzido,
+    │   │   │                    favoritado, compartilhado), resumo por faixa (faixasPerfil: 1/7/30/365 dias, tudo)
     │   │   ├── pdf.dart         imagensDoPdf (Dart puro, sem PDFium): árvore de páginas, streams de objetos, maior
     │   │   │                    imagem por página; JPEG direto ou PNG (Flate/hex/A85, preditor PNG, cinza 1–8 bits,
     │   │   │                    RGB, paleta, CMYK, fax CCITT); montarPng
@@ -118,6 +121,7 @@ tradutor-manga/
     │       │   └── lixeira.dart   Lixeira (restaurar, apagar de vez, esvaziar)
     │       ├── leitor.dart      páginas em tiles, alerta, faixa de falha, anterior/próximo da mesma pasta, menu
     │       │                    (refazer, ordem das páginas, idioma original, .cbz, apagar = lixeira)
+    │       ├── perfil.dart      TelaPerfil: foto (GIF/WebP animado, círculo), nome, descrição, números por faixa
     │       └── config.dart      idiomas baixados (ML Kit), seção Tradutor (ligar/ordem/chave/testar), limpar cache, desempenho
     ├── android/
     │   ├── app/build.gradle.kts  minSdk 24, ML Kit (coreano/japonês/chinês), R8, profile = app de teste
@@ -142,6 +146,7 @@ tradutor-manga/
     │   ├── config_test.dart     tela de configurações (erro legível, inglês embutido)
     │   ├── biblioteca_test.dart dimensões, importar, estado, exportar .cbz, ordem dos capítulos
     │   ├── formatos_test.dart   um arquivo de cada formato (PDF à mão: JPEG, Flate, paleta, objstm, CCITT real), sem suporte
+    │   ├── perfil_test.dart     faixas com relógio falso, registro, perfil, eventos na esteira, tela
     │   ├── indice_test.dart     pastas, mover, lixeira (30 dias), migração, .zip da pasta, capa
     │   ├── biblioteca_ui_test.dart segurar → selecionar → apagar/mover/favoritar, pastas, busca, lixeira
     │   ├── paginas_test.dart    ordem das páginas (fixture real: nomes UUID + hora do download)
@@ -158,7 +163,7 @@ tradutor-manga/
 ```
 Dados no aparelho (não versionados): `app_flutter/biblioteca/<capítulo>/{estado.json, orig/k.img, ocr/k.json, k_N.jpg}`,
 `biblioteca/biblioteca.json` (pastas, favoritos, lixeira), `biblioteca/.capas/<pasta>.img`,
-`ultima_config.json`, `preferencias.json`, `tradutores.json` (motores ligados/ordem, sem chaves), `cache_traducao.jsonl`.
+`ultima_config.json`, `preferencias.json`, `perfil.json` + `perfil_foto_*`, `eventos.jsonl`, `tradutores.json` (motores ligados/ordem, sem chaves), `cache_traducao.jsonl`.
 Chaves das APIs: só no cofre do aparelho (`chave_<motor>` no flutter_secure_storage).
 
 ## Comandos
@@ -179,7 +184,7 @@ Diagnóstico com páginas reais: `app/tool/grupos.dart` (como as falas são agru
 - **Teste no aparelho só pelo app de teste** `…tradutor_manga.teste` (build profile). Nunca instalar/desinstalar o pacote normal em teste: apaga os capítulos do usuário.
 - **Celular do usuário** (moto g75, USB) **só com aviso**: ele usa o aparelho. Peça antes de conectar/usar. Diagnóstico com dados reais: instalar o build *debug* por cima (mesma chave), ler com `adb shell run-as com.tradutormanga.tradutor_manga`, depois reinstalar o release.
 - **PC tem 6 GB de RAM**: emulador + Gradle juntos derrubam o emulador. Compilar primeiro, ligar o emulador depois.
-- **versionCode** sobe a cada release e é igual em todos os APKs (`force-version-code-ignoring-abi`); atual em `app/pubspec.yaml` (1.6.0+2600). A 1.0.0 distribuída usava 2001.
+- **versionCode** sobe a cada release e é igual em todos os APKs (`force-version-code-ignoring-abi`); atual em `app/pubspec.yaml` (1.7.0+2700). A 1.0.0 distribuída usava 2001.
 - APK assinado com a **chave de debug deste PC** (atualizações só instalam por cima se compiladas aqui).
 - `nucleo/` não pode importar Flutter (`dart:ui`), senão sai do isolate e dos testes do host.
 - Experimento com páginas reais do usuário: arquivos só no scratchpad/fora do git (nada de mangá real em fixtures).
@@ -202,4 +207,4 @@ Diagnóstico com páginas reais: `app/tool/grupos.dart` (como as falas são agru
 ## Estado do plano
 
 Fases (ver `implementation_plan.md`): 1 tradutores online (DeepL, Groq, Microsoft, Gemini, LibreTranslate + offline) · 2 texto fora de balão + reconstrução (PatchMatch, borrão guiado) · 3 pastas/favoritos/lixeira/seleção · 4 PDF/tar/tar.gz · 5 perfil e estatísticas · 6 senha · 7 compartilhar por pacote e link na Wi-Fi (7b: Magic Wormhole).
-Fases 1–4 feitas (app 1.4.0–1.6.0). **Próxima: fase 5 (perfil e estatísticas).**
+Fases 1–5 feitas (app 1.4.0–1.7.0). **Próxima: fase 6 (senha do app).**

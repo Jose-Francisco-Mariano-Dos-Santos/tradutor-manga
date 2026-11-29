@@ -98,7 +98,12 @@ Plano original:
 - `[MODIFY] lib/dados/biblioteca.dart` (`importar`) + `[MODIFY] MainActivity.kt` (tipos aceitos no seletor).
 - Testes: um arquivo de cada formato gerado no teste.
 
-## Fase 5 — Perfil e estatísticas
+## Fase 5 — Perfil e estatísticas — ✅ FEITA (app 1.7.0, 2026-11-29)
+
+Como ficou: `lib/dados/perfil.dart` (Perfil + Eventos juntos, em vez de perfil.dart + eventos.dart),
+`lib/ui/perfil.dart`. Foto "recortada" = mostrada em círculo (sem tela de recorte manual).
+
+Plano original:
 
 - `[NEW] lib/dados/perfil.dart` — nome, descrição, foto (PNG/JPG/**GIF/WebP animado**, recortada), data de criação.
 - `[NEW] lib/dados/eventos.dart` — registro só de acréscimo (`eventos.jsonl`): `lido`, `traduzido`, `favoritado`, `compartilhado` com data. "Lido" = viu ≥ 90% das páginas.

@@ -16,6 +16,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../dados/biblioteca.dart';
 import '../dados/indice.dart';
+import '../dados/perfil.dart';
 import '../dados/preferencias.dart';
 import '../nucleo/modelos.dart';
 import '../nucleo/motor.dart';
@@ -50,6 +51,9 @@ abstract class Ambiente {
   Ocr criarOcr(String idioma);
   Tradutor criarTradutor(String de, String para, CacheTraducao cache, List<MotorTraducao> online);
   Preferencias criarPreferencias(Directory dados);
+
+  /// Relógio (falso nos testes das estatísticas).
+  DateTime agora();
   Future<List<Camada>> desenhar(List<Desenho> desenhos);
 
   /// Lista de palavras do idioma (bytes, uma por linha), ou null se não houver.
@@ -78,6 +82,8 @@ class AmbienteReal implements Ambiente {
   @override
   Preferencias criarPreferencias(Directory dados) => Preferencias(File('${dados.path}/tradutores.json'), CofreSeguro());
   @override
+  DateTime agora() => DateTime.now();
+  @override
   Future<List<Camada>> desenhar(List<Desenho> desenhos) => desenharCamadas(desenhos);
 
   @override
@@ -95,6 +101,8 @@ class Processador extends ChangeNotifier {
   late final Biblioteca bib;
   late final CacheTraducao cacheTrad;
   late final Preferencias prefs;
+  late final Perfil perfil;
+  late final Eventos eventos;
   late final List<Trilha> _trilhas;
   final _fila = <Capitulo>[];
   Capitulo? atual;
@@ -113,6 +121,8 @@ class Processador extends ChangeNotifier {
     bib = Biblioteca(Directory('${dados.path}/biblioteca'));
     cacheTrad = CacheTraducao(File('${dados.path}/cache_traducao.jsonl'));
     prefs = ambiente.criarPreferencias(dados);
+    perfil = Perfil(dados, agora: ambiente.agora);
+    eventos = Eventos(File('${dados.path}/eventos.jsonl'), agora: ambiente.agora);
     _trilhas = await ambiente.criarTrilhas();
     // lixeira: o que passou de 30 dias sai de vez
     bib.apagarDeVez(bib.indice.vencidos());
@@ -170,6 +180,28 @@ class Processador extends ChangeNotifier {
     notifyListeners();
   }
 
+  void favoritar(Iterable<String> nomes, bool fav) {
+    bib.indice.favoritar(nomes, fav);
+    if (fav) {
+      for (final n in nomes) {
+        eventos.registrar('favoritado', n);
+      }
+    }
+    notifyListeners();
+  }
+
+  final _vistas = <String, Set<String>>{};
+
+  /// Página [k] apareceu no leitor. Viu ≥ 90% das páginas = capítulo lido
+  /// (conta uma vez por capítulo).
+  void marcarVista(Capitulo c, String k) {
+    final vs = _vistas.putIfAbsent(c.nome, () => {})..add(k);
+    final total = c.paginas.length;
+    if (total > 0 && vs.length >= 0.9 * total && !eventos.tem('lido', c.nome)) {
+      eventos.registrar('lido', c.nome, paginas: total);
+    }
+  }
+
   /// Capítulos (e pastas, com o que houver dentro) para a lixeira: somem da
   /// lista e a tradução deles para; nada é apagado do aparelho ainda.
   void paraLixeira({Iterable<String> capitulos = const [], Iterable<String> pastas = const []}) {
@@ -204,7 +236,13 @@ class Processador extends ChangeNotifier {
   }
 
   /// .zip da pasta (subpastas, um .cbz por capítulo).
-  Future<File> exportarPasta(String id) async => bib.exportarZipPasta(id, await ambiente.pastaTemporaria());
+  Future<File> exportarPasta(String id) async {
+    final f = await bib.exportarZipPasta(id, await ambiente.pastaTemporaria());
+    for (final n in bib.indice.capitulosEm(id)) {
+      eventos.registrar('compartilhado', n);
+    }
+    return f;
+  }
 
   void apagar(Capitulo c) {
     _cancelados.add(c.nome);
@@ -225,6 +263,9 @@ class Processador extends ChangeNotifier {
         // páginas que voltaram a 'pendente' durante o processamento (refazer)
         c.status = c.paginas.values.contains('pendente') ? 'fila' : 'pronto';
         c.salvar();
+        if (c.status == 'pronto' && !eventos.tem('traduzido', c.nome)) {
+          eventos.registrar('traduzido', c.nome, paginas: c.paginas.values.where(estadosProntos.contains).length);
+        }
         if (c.status == 'fila') _fila.add(c);
       }
       cacheTrad.gravar();
@@ -389,7 +430,11 @@ class Processador extends ChangeNotifier {
 
   double? get msPorPagina => tempos.isEmpty ? null : tempos.reduce((a, b) => a + b) / tempos.length;
 
-  Future<File> exportar(Capitulo c) async => bib.exportarCbz(c, await ambiente.pastaTemporaria());
+  Future<File> exportar(Capitulo c) async {
+    final f = await bib.exportarCbz(c, await ambiente.pastaTemporaria());
+    eventos.registrar('compartilhado', c.nome);
+    return f;
+  }
 }
 
 final processador = Processador();

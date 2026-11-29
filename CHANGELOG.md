@@ -1,5 +1,17 @@
 # Histórico de versões
 
+## App 1.7.0 (versionCode 2700) — 2026-11-29
+
+### Novo (fase 5: perfil e estatísticas)
+- **Perfil** (menu › Perfil e estatísticas): nome, descrição e foto (PNG, JPG,
+  e GIF/WebP animados, que continuam animados), recortada em círculo; data
+  de criação.
+- **Números por faixa** — hoje, 7 dias, 30 dias, 1 ano e desde o início:
+  capítulos e páginas lidos, capítulos e páginas traduzidos, favoritados e
+  compartilhados. "Lido" = viu pelo menos 90% das páginas (conta uma vez).
+- O registro fica num arquivo só de acréscimo (`eventos.jsonl`): gravar é
+  uma linha, e um app fechado no meio não estraga o histórico.
+
 ## App 1.6.0 (versionCode 2600) — 2026-11-29
 
 ### Novo (fase 4: mais formatos)

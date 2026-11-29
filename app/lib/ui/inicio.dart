@@ -13,6 +13,7 @@ import 'biblioteca/lixeira.dart';
 import 'biblioteca/pasta.dart';
 import 'config.dart';
 import 'leitor.dart';
+import 'perfil.dart';
 
 const estilos = {'auto': 'Automático (igual ao original)', 'maiusculas': 'TUDO MAIÚSCULO', 'normal': 'Normal'};
 const modosSfx = {
@@ -167,6 +168,7 @@ class _InicioState extends State<Inicio> {
             const PopupMenuItem(value: 'pasta', child: Text('Nova pasta')),
             if (widget.pasta != null) const PopupMenuItem(value: 'editar', child: Text('Editar esta pasta')),
             const PopupMenuItem(value: 'ordem', child: Text('Ordenar…')),
+            const PopupMenuItem(value: 'perfil', child: Text('Perfil e estatísticas')),
             const PopupMenuItem(value: 'lixeira', child: Text('Lixeira')),
             const PopupMenuItem(value: 'todos', child: Text('Apagar todos…')),
             const PopupMenuItem(value: 'config', child: Text('Configurações')),
@@ -195,7 +197,7 @@ class _InicioState extends State<Inicio> {
           IconButton(
             icon: Icon(todosFav ? Icons.star : Icons.star_border),
             tooltip: todosFav ? 'Tirar dos favoritos' : 'Favoritar',
-            onPressed: () => p.organizar((i) => i.favoritar(_selCaps, !todosFav)),
+            onPressed: () => p.favoritar({..._selCaps}, !todosFav),
           ),
         IconButton(icon: const Icon(Icons.drive_file_move_outline), tooltip: 'Mover', onPressed: _mover),
         IconButton(icon: const Icon(Icons.share_outlined), tooltip: 'Compartilhar', onPressed: _compartilhar),
@@ -287,6 +289,8 @@ class _InicioState extends State<Inicio> {
           ]),
         );
         if (modo != null) p.mudarOrdem(modo);
+      case 'perfil':
+        await Navigator.push(context, MaterialPageRoute(builder: (_) => TelaPerfil(proc: widget.proc)));
       case 'lixeira':
         await Navigator.push(context, MaterialPageRoute(builder: (_) => Lixeira(proc: widget.proc)));
       case 'todos':

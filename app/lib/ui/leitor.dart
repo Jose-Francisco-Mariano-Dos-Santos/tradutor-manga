@@ -208,6 +208,7 @@ class _Pagina extends StatelessWidget {
       );
     }
     final v = c.versao[k] ?? 0;
+    processador.marcarVista(c, k);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
