@@ -31,9 +31,15 @@ android {
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
+            // TODO: chave de assinatura própria antes de publicar (hoje: chave de debug).
             signingConfig = signingConfigs.getByName("debug")
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+        // profile = release com ferramentas de medição: também passa pelo R8,
+        // para o teste de integração (flutter drive --profile) pegar classe
+        // removida pelo encolhimento, como aconteceu com o ML Kit.
+        getByName("profile") {
+            isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
