@@ -1,0 +1,116 @@
+# Plano — App 1.4 → 2.0 (tradução online, reconstrução, biblioteca, perfil, sincronia)
+
+Base: `docs/plano_app.md`, `docs/arquitetura_python.md`, `README.md`. Cada fase termina com
+`flutter analyze`, `flutter test`, `scripts/release.sh` (R8 conferido), commit + tag. Decisões
+marcadas **[DECIDIR]** estão no fim.
+
+---
+
+## Fase 1 — Escolha do tradutor (offline e online)
+
+| Motor | Tipo | Grátis | Qualidade / contexto | Velocidade |
+|---|---|---|---|---|
+| ML Kit (atual) | offline | sempre | fraca, fala por fala | ~50 ms/fala |
+| **DeepL** | online, chave | 500 mil caracteres/mês | boa; página inteira num pedido (contexto) | rápido |
+| **Microsoft Translator** (Azure F0) | online, chave | 2 milhões caracteres/mês | boa (nível Google), sem contexto entre falas | rápido |
+| **Groq** (LLM, ex.: GPT-OSS/Llama) | online, chave | ~1.000 pedidos/dia nos modelos grandes | **a melhor em contexto**: página inteira + nomes dos personagens + gírias; 1 pedido por página | muito rápido (centenas de tokens/s) |
+| **Gemini** (LLM) | online, chave | cota grátis variável por projeto (cortada em 2026) | ótima em contexto | rápido |
+| LibreTranslate | online, servidor | servidores públicos limitados ou próprio | parecida com o offline | depende do servidor |
+
+Escolha recomendada: **Groq** (contexto + velocidade, grátis) com DeepL e Microsoft como
+alternativas; ML Kit sempre como reserva offline. Limites conferidos em 2026-11 (fontes no fim);
+o app mostra o erro de cota (429/456) e cai no próximo motor da lista.
+- LLM (Groq/Gemini): prompt fixo de tradutor de mangá; entrada = falas numeradas da página na ordem
+  de leitura (+ glossário do capítulo com nomes já vistos); saída JSON `{id: tradução}` validada
+  (falta/sobra de id → refaz só a fala individualmente).
+
+- `[NEW] lib/servicos/traducao/motor.dart` — interface `MotorTraducao` (já existe em `tradutor.dart`) ganha `traduzirLote(List<String>)` e `nome/precisaInternet`.
+- `[NEW] lib/servicos/traducao/deepl.dart` — `POST /v2/translate`, várias falas por pedido (contexto da página), `api-free.deepl.com` vs `api.deepl.com` pela chave (`:fx`), `GET /v2/usage` para mostrar o consumo. Erros 403/456/429 → mensagem legível.
+- `[NEW] lib/servicos/traducao/microsoft.dart`, `groq.dart`, `gemini.dart` (LLM com o mesmo formato de lote), `libretranslate.dart`.
+- Ordem de reserva configurável (ex.: Groq → DeepL → ML Kit).
+- `[MODIFY] lib/servicos/tradutor.dart` — escolhe o motor pela configuração; sem internet ou cota esgotada → cai no ML Kit e avisa; chave do cache inclui o motor.
+- `[NEW] lib/dados/preferencias.dart` — motor padrão + motor por capítulo; chaves em `flutter_secure_storage` (Keystore do Android), nunca no estado do capítulo nem no .cbz.
+- `[MODIFY] lib/ui/config.dart` — seção "Tradutor": escolher motor, colar chave, "Testar chave", consumo do mês.
+- `[MODIFY] lib/ui/inicio.dart` — "Novo capítulo": tradutor (padrão = configuração).
+- Dependências: `http`, `flutter_secure_storage`.
+- Testes: `MockClient` (formato do pedido, lote, erros, fallback offline, chave nunca gravada em arquivo).
+- Script Python: `--tradutor deepl` + `DEEPL_KEY` (mesma ordem de fallback).
+
+## Fase 2 — Texto fora de balão: detecção, limpeza e encaixe
+
+Detecção:
+- `[MODIFY] lib/nucleo/imagem.dart` — classificar `arte`/`liso` também por **densidade de bordas** e **variância local** em volta da linha (hoje só "anel liso ≥ 78%"); legendas em caixa retangular viram `caixa` (novo tipo: retângulo fechado, pinta liso).
+- `[MODIFY] lib/nucleo/motor.dart` — agrupar linhas de legenda/narração por alinhamento (mesma coluna/justificação), não só proximidade.
+
+Reconstrução (no lugar do texto apagado), em camadas, escolhida por região:
+1. Fundo liso → cor chapada (atual).
+2. Retícula/padrão → `copiarTextura` (atual).
+3. **Novo: PatchMatch** (`[NEW] lib/nucleo/reconstruir.dart`) — preenche com retalhos parecidos da vizinhança (formas e texturas), em Dart AOT no recorte da máscara, multiescala.
+4. **Novo: borrão guiado** — difusão das cores da borda para dentro respeitando arestas (para degradês/céu), em vez do TELEA puro.
+5. **[DECIDIR] Opcional: modelo de IA de inpainting** no aparelho (MI-GAN/LaMa-mobile em TFLite, ~30 MB, melhor em desenho complexo).
+- Teste com páginas sintéticas e com as páginas reais do capítulo de teste: erro médio na faixa em volta < limiar, sem "mancha".
+
+Encaixe fora de balão:
+- `[MODIFY] lib/nucleo/diagramador.dart` — procurar a melhor posição livre perto do original (mapa de "espaço calmo": poucas bordas), escala pelo tamanho original, contorno automático para contraste; caixa semitransparente opcional quando não houver espaço.
+
+## Fase 3 — Biblioteca: pastas, favoritos, lixeira, seleção
+
+- `[NEW] lib/dados/indice.dart` — `biblioteca.json`: pastas `{id, nome, cor, capa, paiId}` (aninhadas), capítulos `{pastaId, favorito, apagadoEm}`; migração automática dos capítulos atuais para a raiz.
+- `[MODIFY] lib/dados/biblioteca.dart` — mover, favoritar, **lixeira** (some da lista, apagado de vez após 30 dias ou "Esvaziar"), **apagar todos** (vai para a lixeira, com confirmação), restaurar.
+- `[NEW] lib/ui/biblioteca/` — grade/lista de pastas e capítulos; capa da pasta (imagem escolhida ou 1ª página do 1º capítulo); cor da pasta; caminho (pasta › subpasta); busca.
+- **Segurar o dedo** → modo seleção (vários itens): apagar, mover, favoritar, compactar, compartilhar — sem abrir o capítulo.
+- Compactar/compartilhar: capítulo ou pasta inteira → `.cbz` (um capítulo) ou `.zip` (pasta com subpastas) pelo menu de compartilhar.
+- Testes de unidade do índice (aninhamento, mover para dentro de si mesma bloqueado, lixeira, migração) e de widget (segurar → selecionar → apagar).
+
+## Fase 4 — Mais formatos de entrada
+
+- `.pdf` (página → imagem pelo PDFium, pacote `pdfrx`), `.zip/.cbz`, `.tar`, `.tar.gz/.tgz`, `.tar.bz2`, `.tar.xz`, `.epub` (imagens), `.cbt`. `.rar/.cbr` e `.7z/.cb7` **não** (sem biblioteca livre confiável no Flutter) — mensagem clara.
+- `[MODIFY] lib/dados/biblioteca.dart` (`importar`) + `[MODIFY] MainActivity.kt` (tipos aceitos no seletor).
+- Testes: um arquivo de cada formato gerado no teste.
+
+## Fase 5 — Perfil e estatísticas
+
+- `[NEW] lib/dados/perfil.dart` — nome, descrição, foto (PNG/JPG/**GIF/WebP animado**, recortada), data de criação.
+- `[NEW] lib/dados/eventos.dart` — registro só de acréscimo (`eventos.jsonl`): `lido`, `traduzido`, `favoritado`, `compartilhado` com data. "Lido" = viu ≥ 90% das páginas.
+- `[NEW] lib/ui/perfil.dart` — cartões por faixa: **1, 7, 30, 365 dias e desde o início**.
+- Testes com relógio falso (limites das faixas).
+
+## Fase 6 — Senha do app
+
+- PIN/senha (hash PBKDF2 com sal, nunca em texto), biometria opcional (`local_auth`), bloquear ao voltar do segundo plano após N minutos, tela de bloqueio esconde o conteúdo nos "recentes" (`FLAG_SECURE`).
+- Esqueceu a senha: só apagando os dados do app (avisado ao criar).
+- Testes do hash e do fluxo de bloqueio.
+
+## Fase 7 — Compartilhar e sincronizar entre pessoas
+
+Decidido: **A + B**, com **link** (pedido do usuário):
+- **A. Pacote:** exportar capítulo/pasta como `.cbz`/`.zip` com metadados (`tradutor.json`); importar mantém pasta, ordem, favoritos.
+- **B. Link na mesma Wi-Fi:** o app vira um servidor HTTP temporário e mostra **link + QR code**
+  (`http://192.168.x.x:porta/c/<token>`). Quem recebe abre o link no app (sincroniza a pasta), no
+  navegador (baixa o .cbz) ou no terminal: `curl -O <link>`. Token aleatório de uso limitado, expira
+  ao fechar; só a mesma rede alcança. Sincronia: lista de capítulos com versão; baixa só o que mudou.
+  - `[NEW] lib/servicos/compartilhar/servidor.dart` (dart:io HttpServer), `cliente.dart`, `[NEW] lib/ui/compartilhar.dart`; dependência `qr_flutter` + leitor de QR (`mobile_scanner`).
+- **C. Link pela internet (experimental, fase 7b):** o protocolo **Magic Wormhole** faz exatamente
+  isso (código curto tipo `7-guitarra-oceano`, criptografia ponta a ponta, servidores de retransmissão
+  públicos, sem conta; o outro lado pode até usar `wormhole receive` no PC). Em Dart não há
+  implementação madura: seria preciso empacotar a versão em Go (wormhole-william) para o Android.
+  Fica para depois da fase 7, se a B não bastar. Serviços de "upload anônimo por link" foram
+  descartados (privacidade e termos que proíbem esse tipo de conteúdo).
+- Conflitos: o mais recente vence por capítulo; apagados vão para a lixeira do outro lado.
+
+Aviso: compartilhar mangá traduzido entre pessoas envolve direitos autorais; o app só move arquivos que o usuário já tem (sem catálogo público).
+
+---
+
+## Decisões (2026-11-29)
+1. Sincronia: pacote + link na Wi-Fi (curl/navegador/app); Magic Wormhole pela internet como 7b.
+2. Reconstrução: só algoritmos no aparelho (PatchMatch + borrão guiado), sem modelo de IA.
+3. Tradutores: DeepL, LibreTranslate e, pela pesquisa, Groq, Microsoft e Gemini.
+4. Ordem: 1 → 2 → 3 → 4 → 5 → 6 → 7.
+
+## Fontes (limites dos tradutores e Wormhole, consultadas em 2026-11)
+- DeepL API Free: https://developers.deepl.com/docs/es/resources/usage-limits
+- Microsoft Translator F0: https://azure.microsoft.com/pricing/details/translator/
+- Groq (limites por modelo): https://benchlm.ai/free-tier/groq , https://console.groq.com/docs/rate-limits
+- Gemini: https://ai.google.dev/gemini-api/docs/rate-limits
+- Magic Wormhole (ecossistema): https://magic-wormhole.readthedocs.io/en/latest/ecosystem.html
