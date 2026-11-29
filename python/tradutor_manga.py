@@ -3529,7 +3529,10 @@ PAGINA_INICIAL = """<!doctype html><html lang="pt-br"><head><meta charset="utf-8
 <input type="file" name="arquivos" multiple accept="image/*,.zip,.cbz">
 {campo_chave}<label>Nome do capítulo</label><input name="nome" placeholder="ex.: Solo Leveling 12">
 <button>Traduzir</button></form><p id="st" class="pr"></p>
-<h2 style="font-size:1.1rem;margin-top:26px">Capítulos</h2>{capitulos}
+<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:26px">
+<h2 style="font-size:1.1rem;margin:0">Capítulos</h2>
+<form method="get" action="/" style="margin:0;flex:0 0 55%"><select name="ordem" aria-label="Ordenar capítulos"
+onchange="this.form.submit()" style="padding:8px">{opcoes_ordem}</select></form></div>{capitulos}
 <script>let enviando=false;const f=document.getElementById('f');
 f.onsubmit=()=>{{enviando=true;document.getElementById('st').textContent='⏳ Enviando as páginas...'}};
 let mexeu=false;f.addEventListener('input',()=>{{mexeu=true}});f.addEventListener('change',()=>{{mexeu=true}});
@@ -3599,6 +3602,46 @@ WINDOWS_RESERVADOS = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 
                       *(f"LPT{i}" for i in range(1, 10))}
 
 
+ORDENS = {"auto": "Automática (número do capítulo)", "nome": "Nome do arquivo",
+          "data": "Ordem em que adicionei"}
+
+
+def numero_capitulo(texto: str) -> tuple[str, float] | None:
+    """('solo leveling', 12.0) de 'Solo Leveling 12' / 'solo_leveling_cap12.5.cbz'.
+    O último número do nome é o do capítulo; o resto identifica a obra."""
+    t = re.sub(r"\.(cbz|zip|jpe?g|png|webp|gif|bmp)$", "", texto.strip(), flags=re.I)
+    achados = list(re.finditer(r"\d+(?:[.,]\d+)?", t))
+    if not achados:
+        return None
+    m = achados[-1]
+    serie = re.sub(r"(?i)\b(cap[ií]tulo|chapter|cap|ch|ep|epis[oó]dio)\.?\s*$", "",
+                   re.sub(r"[_\-.]+", " ", t[:m.start()])).strip().lower()
+    return serie, float(m.group().replace(",", "."))
+
+
+def ordenar_capitulos(itens: list[tuple[str, dict]], modo: str = "auto") -> list[str]:
+    """itens = (nome, estado). auto: pela obra e número do capítulo (do nome
+    ou, se não tiver, do arquivo enviado), sem número pela data; nome: ordem
+    natural do nome do arquivo enviado; data: ordem em que foram adicionados."""
+    def data(it):
+        return float(it[1].get("criado") or 0)
+
+    def arquivo(it):
+        return it[1].get("origem") or it[0]
+
+    if modo == "nome":
+        chave = lambda it: (ordem_natural(arquivo(it)), data(it))
+    elif modo == "data":
+        chave = lambda it: (data(it), ordem_natural(it[0]))
+    else:
+        def chave(it):
+            n = numero_capitulo(it[0]) or numero_capitulo(arquivo(it))
+            if n is None:
+                return (1, "", 0.0, data(it))
+            return (0, n[0], n[1], data(it))
+    return [n for n, _ in sorted(itens, key=chave)]
+
+
 class Biblioteca:
     """Capítulos em pastas: orig/ (originais), 001.jpg... e estado.json."""
 
@@ -3614,10 +3657,23 @@ class Biblioteca:
         with self.trava:
             salvar_json(self.pasta / nome / "estado.json", est)
 
-    def nomes(self) -> list[str]:
-        caps = [p for p in self.pasta.iterdir() if p.is_dir() and (p / "estado.json").exists()]
-        caps.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-        return [p.name for p in caps]
+    def nomes(self, modo: str = "data") -> list[str]:
+        """Capítulos na ordem escolhida (ORDENS). Antes a ordem era a da
+        modificação da pasta, que muda a cada página traduzida: o capítulo
+        que terminava por último ia para o topo."""
+        caps = [p.name for p in self.pasta.iterdir() if p.is_dir() and (p / "estado.json").exists()]
+        return ordenar_capitulos([(n, self.estado(n)) for n in caps], modo)
+
+    def ultimo_criado(self) -> str | None:
+        caps = self.nomes("data")
+        return caps[-1] if caps else None
+
+    def preferencias(self) -> dict:
+        p = ler_json(self.pasta / "preferencias.json", {})
+        return p if isinstance(p, dict) else {}
+
+    def salvar_preferencias(self, **valores):
+        salvar_json(self.pasta / "preferencias.json", {**self.preferencias(), **valores})
 
     def pasta_de(self, nome: str) -> Path | None:
         p = (self.pasta / nome).resolve()
@@ -3635,7 +3691,8 @@ class Biblioteca:
             n += 1
         orig = self.pasta / final / "orig"
         orig.mkdir(parents=True)
-        est = dict(config, status="fila", paginas={}, criado=time.time())
+        est = dict(config, status="fila", paginas={}, criado=time.time(),
+                   origem=config.get("origem") or (paginas[0][0] if paginas else ""))
         for i, (_, dados) in enumerate(paginas, 1):
             k = f"{i:03d}" if len(paginas) < 1000 else f"{i:05d}"
             (orig / f"{k}.img").write_bytes(dados)
@@ -3889,7 +3946,7 @@ def cmd_web(args):
     trab = Trabalhador(bib, args)
     trab.start()
     # capítulos interrompidos (app fechado no meio) continuam sozinhos
-    for nome in reversed(bib.nomes()):
+    for nome in bib.nomes("data"):
         if bib.estado(nome).get("status") in ("fila", "processando"):
             trab.enfileirar(nome)
 
@@ -3919,8 +3976,14 @@ def cmd_web(args):
     @app.get("/")
     def inicio():
         itens, trabalhando = [], False
-        nomes = bib.nomes()
-        ultimo = bib.estado(nomes[0]) if nomes else {}   # repete a última escolha
+        modo = request.args.get("ordem")
+        if modo in ORDENS:
+            bib.salvar_preferencias(ordem=modo)
+        else:
+            modo = bib.preferencias().get("ordem", "auto")
+        nomes = bib.nomes(modo)
+        u = bib.ultimo_criado()
+        ultimo = bib.estado(u) if u else {}      # repete a escolha do último capítulo criado
         opcoes = opcoes_html(NOMES_IDIOMAS.items(), ultimo.get("de", "ko"))
         for nome in nomes:
             est = bib.estado(nome)
@@ -3945,6 +4008,7 @@ def cmd_web(args):
             opcoes_para=opcoes_html(DESTINOS.items(), ultimo.get("para", "pt")),
             opcoes_estilo=opcoes_html(ESTILOS.items(), ultimo.get("estilo", "auto")),
             opcoes_sfx=opcoes_html(MODOS_SFX.items(), ultimo.get("sfx", "auto")),
+            opcoes_ordem=opcoes_html(ORDENS.items(), modo),
             capitulos="".join(itens) or "<p class='st'>Nenhum ainda.</p>",
             atualizar="true" if trabalhando else "false")
 
@@ -3968,6 +4032,9 @@ def cmd_web(args):
                 soltas.append((nomef, dados))
         soltas.sort(key=lambda p: ordem_natural(p[0]))
         paginas = soltas + de_zip
+        # nome do arquivo enviado (o .cbz, ou a 1ª imagem): critério "Nome do arquivo"
+        enviados = sorted((f.filename for f in request.files.getlist("arquivos") if f.filename),
+                          key=ordem_natural)
         if not paginas:
             return redirect("/")
         para = request.form.get("para", "pt")
@@ -3976,7 +4043,8 @@ def cmd_web(args):
         nome = bib.novo(request.form.get("nome") or f"Capítulo {len(bib.nomes()) + 1}",
                         paginas, {"de": de, "para": para if para in DESTINOS else "pt",
                                   "estilo": estilo if estilo in ESTILOS else "auto",
-                                  "sfx": sfx if sfx in MODOS_SFX else "auto"})
+                                  "sfx": sfx if sfx in MODOS_SFX else "auto",
+                                  "origem": enviados[0] if enviados else ""})
         trab.enfileirar(nome)
         return redirect(f"/ler/{quote(nome)}")
 
@@ -4002,7 +4070,7 @@ def cmd_web(args):
             topo = "⚠ A tradução parou por um erro. Use 'Tentar de novo'."
         else:
             topo = f"Terminou com {falhas} página(s) com falha." if falhas else ""
-        ordem = sorted(bib.nomes(), key=ordem_natural)
+        ordem = bib.nomes(bib.preferencias().get("ordem", "auto"))   # mesma ordem da lista
         i = ordem.index(nome) if nome in ordem else -1
         ant = f'<a href="/ler/{quote(ordem[i - 1])}">← {escape(ordem[i - 1])}</a>' if i > 0 else '<a href="/">← Início</a>'
         prox = (f'<a href="/ler/{quote(ordem[i + 1])}">{escape(ordem[i + 1])} →</a>'
