@@ -42,13 +42,18 @@ o app mostra o erro de cota (429/456) e cai no próximo motor da lista.
 - Testes: `MockClient` (formato do pedido, lote, erros, fallback offline, chave nunca gravada em arquivo).
 - Script Python: `--tradutor deepl` + `DEEPL_KEY` (mesma ordem de fallback).
 
-## Fase 2 — Texto fora de balão: detecção, limpeza e encaixe — EM ANDAMENTO
+## Fase 2 — Texto fora de balão: detecção, limpeza e encaixe — ✅ FEITA (app 1.4.1–1.4.2, 2026-11-29)
 
-Feito (app 1.4.1): reconstrução (difundir + PatchMatch, `lib/nucleo/reconstruir.dart`), agrupamento
-de narração por alinhamento (`juntarColunasAlinhadas`), teto de fonte pela área fora de balão
-(`tetoPelaArea`), alerta de idioma trocado/página pequena. Falta: classificação por bordas/variância,
-tipo `caixa`, posição livre perto do original + caixa semitransparente.
+Feito: reconstrução (difundir + PatchMatch, `lib/nucleo/reconstruir.dart`), narração em colunas
+(`juntarColunasAlinhadas`), teto de fonte pela área fora de balão (`tetoPelaArea`), encaixe em sequência
+sem colisões (`_semColisoes`; área aberta em degradê, sem balão extra fora de balão), alerta de idioma
+trocado/página pequena, `tool/grupos.dart --plano`.
+**Adiado** (nenhum caso nas 5 páginas reais dos capítulos de teste; mexer sem caso real arrisca piorar
+o que funciona): classificar arte/liso por bordas/variância, tipo `caixa`, caixa semitransparente.
+Voltar a eles quando aparecer página real com o defeito. Ideia anotada: repescagem do OCR (reler
+áreas com cara de texto não lidas, como no script Python) — uma coluna inteira ficou sem leitura.
 
+Plano original:
 Detecção:
 - `[MODIFY] lib/nucleo/imagem.dart` — classificar `arte`/`liso` também por **densidade de bordas** e **variância local** em volta da linha (hoje só "anel liso ≥ 78%"); legendas em caixa retangular viram `caixa` (novo tipo: retângulo fechado, pinta liso).
 - `[MODIFY] lib/nucleo/motor.dart` — agrupar linhas de legenda/narração por alinhamento (mesma coluna/justificação), não só proximidade.
@@ -64,7 +69,14 @@ Reconstrução (no lugar do texto apagado), em camadas, escolhida por região:
 Encaixe fora de balão:
 - `[MODIFY] lib/nucleo/diagramador.dart` — procurar a melhor posição livre perto do original (mapa de "espaço calmo": poucas bordas), escala pelo tamanho original, contorno automático para contraste; caixa semitransparente opcional quando não houver espaço.
 
-## Fase 3 — Biblioteca: pastas, favoritos, lixeira, seleção
+## Fase 3 — Biblioteca: pastas, favoritos, lixeira, seleção — ✅ FEITA (app 1.5.0, 2026-11-29)
+
+Como ficou: índice em `lib/dados/indice.dart` (`biblioteca.json`; capítulos continuam em pastas
+próprias no disco), telas em `lib/ui/inicio.dart` + `lib/ui/biblioteca/`. Desvios: lista (não grade);
+"compactar" e "compartilhar" são a mesma ação (gera o .cbz/.zip e abre o compartilhar); o apagar do
+leitor também vai para a lixeira.
+
+Plano original:
 
 - `[NEW] lib/dados/indice.dart` — `biblioteca.json`: pastas `{id, nome, cor, capa, paiId}` (aninhadas), capítulos `{pastaId, favorito, apagadoEm}`; migração automática dos capítulos atuais para a raiz.
 - `[MODIFY] lib/dados/biblioteca.dart` — mover, favoritar, **lixeira** (some da lista, apagado de vez após 30 dias ou "Esvaziar"), **apagar todos** (vai para a lixeira, com confirmação), restaurar.

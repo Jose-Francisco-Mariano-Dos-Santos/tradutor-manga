@@ -15,6 +15,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../dados/biblioteca.dart';
+import '../dados/indice.dart';
 import '../dados/preferencias.dart';
 import '../nucleo/modelos.dart';
 import '../nucleo/motor.dart';
@@ -113,8 +114,10 @@ class Processador extends ChangeNotifier {
     cacheTrad = CacheTraducao(File('${dados.path}/cache_traducao.jsonl'));
     prefs = ambiente.criarPreferencias(dados);
     _trilhas = await ambiente.criarTrilhas();
+    // lixeira: o que passou de 30 dias sai de vez
+    bib.apagarDeVez(bib.indice.vencidos());
     // capítulos interrompidos (app fechado no meio) continuam sozinhos
-    for (final c in ordenarCapitulos(bib.capitulos(), 'data')) {
+    for (final c in ordenarCapitulos(bib.visiveis(), 'data')) {
       if (c.ativo) enfileirar(c);
     }
   }
@@ -160,6 +163,48 @@ class Processador extends ChangeNotifier {
     }
     enfileirar(c);
   }
+
+  /// Muda pastas/favoritos (o índice grava) e atualiza as telas.
+  void organizar(void Function(Indice i) f) {
+    f(bib.indice);
+    notifyListeners();
+  }
+
+  /// Capítulos (e pastas, com o que houver dentro) para a lixeira: somem da
+  /// lista e a tradução deles para; nada é apagado do aparelho ainda.
+  void paraLixeira({Iterable<String> capitulos = const [], Iterable<String> pastas = const []}) {
+    final nomes = {...capitulos, for (final p in pastas) ...bib.indice.capitulosEm(p)};
+    for (final n in nomes) {
+      _cancelados.add(n);
+      _fila.removeWhere((x) => x.nome == n);
+      final c = bib.capitulo(n);
+      if (c != null && c.ativo) {
+        c.status = 'pronto'; // páginas que faltam ficam 'pendente' até restaurar
+        c.salvar();
+      }
+    }
+    bib.indice.paraLixeira(capitulos: capitulos, pastasIds: pastas);
+    notifyListeners();
+  }
+
+  /// Tira da lixeira; o que tinha ficado no meio volta para a fila.
+  void restaurar(Iterable<String> nomes) {
+    bib.indice.restaurar(nomes);
+    for (final n in nomes) {
+      final c = bib.capitulo(n);
+      if (c != null && c.paginas.values.contains('pendente')) enfileirar(c);
+    }
+    notifyListeners();
+  }
+
+  /// Apaga de vez [nomes] (padrão: a lixeira toda).
+  void esvaziarLixeira([Iterable<String>? nomes]) {
+    bib.apagarDeVez((nomes ?? bib.indice.lixeira).toList());
+    notifyListeners();
+  }
+
+  /// .zip da pasta (subpastas, um .cbz por capítulo).
+  Future<File> exportarPasta(String id) async => bib.exportarZipPasta(id, await ambiente.pastaTemporaria());
 
   void apagar(Capitulo c) {
     _cancelados.add(c.nome);

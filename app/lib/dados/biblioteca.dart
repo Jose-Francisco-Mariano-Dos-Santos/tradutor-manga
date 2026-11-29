@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:archive/archive_io.dart';
 
 import '../nucleo/modelos.dart';
+import 'indice.dart';
 import '../nucleo/motor.dart';
 
 const extensoesImagem = {'.png', '.jpg', '.jpeg', '.jfif', '.webp', '.bmp', '.gif'};
@@ -287,7 +288,12 @@ class Entrada {
 
 class Biblioteca {
   final Directory raiz;
-  Biblioteca(this.raiz) {
+
+  /// Pastas, favoritos e lixeira (biblioteca.json).
+  final Indice indice;
+
+  Biblioteca(this.raiz, {DateTime Function()? agora})
+      : indice = Indice(File('${raiz.path}/biblioteca.json'), agora: agora) {
     raiz.createSync(recursive: true);
   }
 
@@ -304,16 +310,89 @@ class Biblioteca {
       _caps.putIfAbsent(nome, () => Capitulo(d));
     }
     _caps.removeWhere((k, _) => !vistos.contains(k));
+    indice.sincronizar(vistos);
     return _caps.values.toList()..sort((a, b) => b.criado.compareTo(a.criado));
   }
+
+  /// Fora da lixeira.
+  List<Capitulo> visiveis() => [for (final c in capitulos()) if (!indice.naLixeira(c.nome)) c];
 
   Capitulo? capitulo(String nome) {
     capitulos();
     return _caps[nome];
   }
 
-  /// Lista na ordem escolhida pelo usuário (salva em preferencias.json).
-  List<Capitulo> ordenados() => ordenarCapitulos(capitulos(), ordem);
+  /// Capítulos da pasta [pasta] (null = raiz) na ordem escolhida pelo
+  /// usuário (salva em preferencias.json). [todas]: a biblioteca inteira.
+  List<Capitulo> ordenados({String? pasta, bool todas = false}) => ordenarCapitulos(
+      [for (final c in visiveis()) if (todas || indice.pastaDe(c.nome) == pasta) c], ordem);
+
+  File _capaPropria(String pastaId) => File('${raiz.path}/.capas/$pastaId.img');
+
+  /// Capa da pasta: a imagem escolhida ou a 1ª página do 1º capítulo de
+  /// dentro (traduzida, se já houver). null = pasta vazia.
+  File? capaDaPasta(Pasta p) {
+    if (p.capaPropria && _capaPropria(p.id).existsSync()) return _capaPropria(p.id);
+    final dentro = indice.capitulosEm(p.id).toSet();
+    final caps = ordenarCapitulos([for (final c in visiveis()) if (dentro.contains(c.nome)) c], ordem);
+    for (final c in caps) {
+      if (c.chaves.isEmpty) continue;
+      final k = c.chaves.first;
+      final t = c.arquivosTraduzidos(k).firstOrNull;
+      if (t != null && t.existsSync()) return t;
+      if (c.orig(k).existsSync()) return c.orig(k);
+    }
+    return null;
+  }
+
+  /// Imagem escolhida como capa ([bytes] null = volta para a automática).
+  void definirCapa(Pasta p, Uint8List? bytes) {
+    if (bytes == null) {
+      if (_capaPropria(p.id).existsSync()) _capaPropria(p.id).deleteSync();
+    } else {
+      _capaPropria(p.id)
+        ..parent.createSync(recursive: true)
+        ..writeAsBytesSync(bytes, flush: true);
+    }
+    indice.editarPasta(p.id, capaPropria: bytes != null);
+  }
+
+  /// .zip da pasta com as subpastas, um .cbz por capítulo.
+  Future<File> exportarZipPasta(String pastaId, Directory tmp) async {
+    final raizPasta = indice.pastas[pastaId]!;
+    final base = indice.caminho(pastaId).length - 1;
+    final destino = File('${tmp.path}/${_nomeArquivo(raizPasta.nome)}.zip');
+    final trabalho = Directory('${tmp.path}/zip_${DateTime.now().microsecondsSinceEpoch}')..createSync(recursive: true);
+    final enc = ZipFileEncoder()..create(destino.path, level: 0);
+    try {
+      for (final nome in indice.capitulosEm(pastaId)) {
+        final c = capitulo(nome);
+        if (c == null) continue;
+        final cbz = await exportarCbz(c, trabalho);
+        final pastas = indice.caminho(indice.pastaDe(nome)).skip(base).map((p) => _nomeArquivo(p.nome));
+        await enc.addFile(cbz, '${pastas.join('/')}/${c.nome}.cbz');
+        cbz.deleteSync();
+      }
+    } finally {
+      await enc.close();
+      trabalho.deleteSync(recursive: true);
+    }
+    return destino;
+  }
+
+  String _nomeArquivo(String n) {
+    final s = n.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
+    return s.isEmpty ? 'pasta' : s;
+  }
+
+  /// Apaga de vez os capítulos [nomes] (lixeira esvaziada).
+  void apagarDeVez(Iterable<String> nomes) {
+    for (final n in nomes.toList()) {
+      final c = capitulo(n);
+      if (c != null) apagar(c);
+    }
+    indice.esquecer(nomes);
+  }
 
   String get ordem {
     try {
@@ -462,6 +541,7 @@ class Biblioteca {
   void apagar(Capitulo c) {
     _caps.remove(c.nome);
     if (c.dir.existsSync()) c.dir.deleteSync(recursive: true);
+    indice.esquecer([c.nome]);
   }
 
   /// .cbz com as páginas traduzidas (originais onde não houver tradução).

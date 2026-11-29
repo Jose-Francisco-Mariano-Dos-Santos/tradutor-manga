@@ -1,5 +1,23 @@
 # Histórico de versões
 
+## App 1.5.0 (versionCode 2500) — 2026-11-29
+
+### Novo (fase 3: biblioteca)
+- **Pastas** com nome, cor e capa (imagem escolhida ou a 1ª página do 1º
+  capítulo), uma dentro da outra; o caminho aparece no topo
+  ("Biblioteca › Série › Volume 1"). "Novo capítulo" dentro de uma pasta já
+  cria nela; anterior/próximo no leitor ficam na mesma pasta.
+- **Segurar o dedo** num capítulo ou pasta abre a seleção: apagar, mover,
+  favoritar e compartilhar (capítulo = .cbz; pasta = .zip com as subpastas e
+  um .cbz por capítulo), sem abrir o capítulo.
+- **Favoritos** (estrela) e filtro só de favoritos; **busca** por nome em
+  todas as pastas.
+- **Lixeira**: apagar (inclusive "Apagar todos…" e o apagar do leitor) manda
+  para a lixeira, que guarda 30 dias; dá para restaurar ou apagar de vez.
+  Capítulo apagado no meio da tradução para; restaurado, continua.
+- Capítulos de antes desta versão aparecem na raiz da biblioteca (nada muda
+  no disco: as pastas são só um índice, mover é instantâneo).
+
 ## App 1.4.2 (versionCode 2402) — 2026-11-29
 
 ### Corrigido

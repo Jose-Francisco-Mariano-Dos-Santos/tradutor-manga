@@ -76,7 +76,8 @@ tradutor-manga/
     │   ├── servicos/          tudo que depende do aparelho
     │   │   ├── processador.dart esteira: Ambiente/Trilha/Ocr (injetáveis), fila, prioridade da página na tela,
     │   │   │                    falhas por etapa, avisos, alerta do capítulo (idioma trocado, página pequena),
-    │   │   │                    mudarIdioma, refazer, apagar, ordem, reordenarPaginas
+    │   │   │                    mudarIdioma, refazer, apagar, paraLixeira/restaurar/esvaziarLixeira, organizar,
+    │   │   │                    exportarPasta, ordem, reordenarPaginas
     │   │   ├── trabalhador.dart isolate de trabalho (OpenCV): abrir/analisar/finalizar/compor; decodificar;
     │   │   │                    gravarTiles (JPEG ≤ 4000 px); inpaint TELEA; dicionário por idioma
     │   │   ├── ocr.dart         LeitorOcr (ML Kit por escrita), scriptDo, removerDuplicadas
@@ -95,15 +96,23 @@ tradutor-manga/
     │   │   ├── render.dart      desenha o texto na GPU (PictureRecorder) em camadas pequenas
     │   │   └── arquivos.dart    escolherArquivos (Android: canal nativo com hora do download), limparCopias
     │   ├── dados/
+    │   │   ├── indice.dart      Indice (biblioteca.json): Pasta (nome, cor, capa, pai), favoritos, lixeira (30 dias),
+    │   │   │                    mover (bloqueia pasta dentro de si), caminho, descendentes, sincronizar (migração)
     │   │   ├── preferencias.dart Preferencias (cadeia de motores + extras em tradutores.json; ordemPara/motores),
     │   │   │                    Cofre/CofreSeguro (chaves só no flutter_secure_storage)
     │   │   └── biblioteca.dart  Capitulo (estado.json com alerta, orig/, ocr/, k_N.jpg); importar (.zip/.cbz/imagens);
+    │   │                        índice, visiveis, ordenados(pasta:), capaDaPasta/definirCapa, exportarZipPasta, apagarDeVez;
     │   │                        dimensoes (cabeçalho); ordens/ordenarCapitulos; ordensPaginas/ordenarPaginas;
     │   │                        reordenarPaginas; exportarCbz; ordemNatural
     │   └── ui/
-    │       ├── inicio.dart      lista de capítulos, menu de ordem, "Novo capítulo" (idiomas, tradutor, estilo, SFX, ordem das páginas)
-    │       ├── leitor.dart      páginas em tiles, alerta, faixa de falha, menu (refazer, ordem das páginas,
-    │       │                    idioma original, .cbz, apagar)
+    │       ├── inicio.dart      biblioteca: pastas + capítulos da pasta, caminho, busca, favoritos, seleção (segurar:
+    │       │                    apagar/mover/favoritar/compartilhar), menu (nova pasta, lixeira, apagar todos),
+    │       │                    "Novo capítulo" (idiomas, tradutor, estilo, SFX, ordem das páginas)
+    │       ├── biblioteca/
+    │       │   ├── pasta.dart     DialogoPasta (nome, cor, capa), escolherDestino (árvore, sem a própria pasta)
+    │       │   └── lixeira.dart   Lixeira (restaurar, apagar de vez, esvaziar)
+    │       ├── leitor.dart      páginas em tiles, alerta, faixa de falha, anterior/próximo da mesma pasta, menu
+    │       │                    (refazer, ordem das páginas, idioma original, .cbz, apagar = lixeira)
     │       └── config.dart      idiomas baixados (ML Kit), seção Tradutor (ligar/ordem/chave/testar), limpar cache, desempenho
     ├── android/
     │   ├── app/build.gradle.kts  minSdk 24, ML Kit (coreano/japonês/chinês), R8, profile = app de teste
@@ -127,6 +136,8 @@ tradutor-manga/
     │   ├── servicos_test.dart   idiomas→ML Kit, mensagens, cache de tradução, Tradutor
     │   ├── config_test.dart     tela de configurações (erro legível, inglês embutido)
     │   ├── biblioteca_test.dart dimensões, importar, estado, exportar .cbz, ordem dos capítulos
+    │   ├── indice_test.dart     pastas, mover, lixeira (30 dias), migração, .zip da pasta, capa
+    │   ├── biblioteca_ui_test.dart segurar → selecionar → apagar/mover/favoritar, pastas, busca, lixeira
     │   ├── paginas_test.dart    ordem das páginas (fixture real: nomes UUID + hora do download)
     │   ├── traducao_texto_test.dart pontuação de scanlation, dicionário, correção do OCR (casos reais)
     │   ├── opencv_test.dart     tiles e inpaint (só com DARTCV_LIB_PATH)
@@ -140,6 +151,7 @@ tradutor-manga/
         └── corrigir.dart        o que a correção do OCR muda em frases reais
 ```
 Dados no aparelho (não versionados): `app_flutter/biblioteca/<capítulo>/{estado.json, orig/k.img, ocr/k.json, k_N.jpg}`,
+`biblioteca/biblioteca.json` (pastas, favoritos, lixeira), `biblioteca/.capas/<pasta>.img`,
 `ultima_config.json`, `preferencias.json`, `tradutores.json` (motores ligados/ordem, sem chaves), `cache_traducao.jsonl`.
 Chaves das APIs: só no cofre do aparelho (`chave_<motor>` no flutter_secure_storage).
 
@@ -161,7 +173,7 @@ Diagnóstico com páginas reais: `app/tool/grupos.dart` (como as falas são agru
 - **Teste no aparelho só pelo app de teste** `…tradutor_manga.teste` (build profile). Nunca instalar/desinstalar o pacote normal em teste: apaga os capítulos do usuário.
 - **Celular do usuário** (moto g75, USB) **só com aviso**: ele usa o aparelho. Peça antes de conectar/usar. Diagnóstico com dados reais: instalar o build *debug* por cima (mesma chave), ler com `adb shell run-as com.tradutormanga.tradutor_manga`, depois reinstalar o release.
 - **PC tem 6 GB de RAM**: emulador + Gradle juntos derrubam o emulador. Compilar primeiro, ligar o emulador depois.
-- **versionCode** sobe a cada release e é igual em todos os APKs (`force-version-code-ignoring-abi`); atual em `app/pubspec.yaml` (1.4.2+2402). A 1.0.0 distribuída usava 2001.
+- **versionCode** sobe a cada release e é igual em todos os APKs (`force-version-code-ignoring-abi`); atual em `app/pubspec.yaml` (1.5.0+2500). A 1.0.0 distribuída usava 2001.
 - APK assinado com a **chave de debug deste PC** (atualizações só instalam por cima se compiladas aqui).
 - `nucleo/` não pode importar Flutter (`dart:ui`), senão sai do isolate e dos testes do host.
 - Experimento com páginas reais do usuário: arquivos só no scratchpad/fora do git (nada de mangá real em fixtures).
@@ -184,4 +196,4 @@ Diagnóstico com páginas reais: `app/tool/grupos.dart` (como as falas são agru
 ## Estado do plano
 
 Fases (ver `implementation_plan.md`): 1 tradutores online (DeepL, Groq, Microsoft, Gemini, LibreTranslate + offline) · 2 texto fora de balão + reconstrução (PatchMatch, borrão guiado) · 3 pastas/favoritos/lixeira/seleção · 4 PDF/tar/tar.gz · 5 perfil e estatísticas · 6 senha · 7 compartilhar por pacote e link na Wi-Fi (7b: Magic Wormhole).
-Fase 1 feita (app 1.4.0). **Próxima: fase 2 (aguardando aprovação do usuário para começar).**
+Fases 1–3 feitas (app 1.4.0–1.5.0). **Próxima: fase 4 (mais formatos de entrada).**

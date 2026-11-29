@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../dados/biblioteca.dart';
+import '../dados/indice.dart';
 import '../nucleo/texto.dart';
 import '../servicos/processador.dart';
 
@@ -24,7 +25,8 @@ class Leitor extends StatelessWidget {
         final c = _cap();
         if (c == null) return const Scaffold(body: Center(child: Text('Capítulo apagado.')));
         final ks = c.chaves;
-        final todos = processador.bib.ordenados(); // mesma ordem da lista
+        // anterior/próximo: mesma pasta, mesma ordem da lista
+        final todos = processador.bib.ordenados(pasta: processador.bib.indice.pastaDe(nome));
         final i = todos.indexWhere((x) => x.nome == nome);
         final ms = processador.msPorPagina;
         return Scaffold(
@@ -163,7 +165,7 @@ class Leitor extends StatelessWidget {
           context: context,
           builder: (_) => AlertDialog(
             title: const Text('Apagar capítulo?'),
-            content: Text('"${c.nome}" sai do aparelho.'),
+            content: Text('"${c.nome}" vai para a lixeira (fica $diasNaLixeira dias; dá para restaurar).'),
             actions: [
               TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar')),
               FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Apagar')),
@@ -171,7 +173,7 @@ class Leitor extends StatelessWidget {
           ),
         );
         if (ok == true) {
-          processador.apagar(c);
+          processador.paraLixeira(capitulos: [c.nome]);
           if (context.mounted) Navigator.pop(context);
         }
     }
