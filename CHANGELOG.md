@@ -1,5 +1,22 @@
 # Histórico de versões
 
+## App 1.3.0 (versionCode 2300) e script — 2026-11-29
+
+### Corrigido
+- **Páginas desordenadas ao enviar um capítulo como várias imagens.** Sites
+  dão nomes aleatórios (UUID) às imagens e a ordem pelo nome as embaralhava
+  (num capítulo real, a página de título ia para a posição 5). Agora a ordem
+  **automática** usa o nome só quando ele tem número de página; senão a **hora
+  do download**; senão a **ordem em que você escolheu**. Testado com o seletor
+  real do Android e os nomes/horas de um capítulo real.
+- `.cbz` com nomes aleatórios mantém a ordem do próprio arquivo.
+
+### Novo
+- "Ordem das páginas" ao criar o capítulo (app e site) e "Ordem das páginas…"
+  no leitor do app, que reordena um capítulo já importado sem traduzir de novo.
+- Seletor de arquivos próprio no Android: lê a hora real do download (o
+  seletor genérico copiava o arquivo e essa hora se perdia).
+
 ## App 1.2.0 (versionCode 2200) e script — 2026-11-28
 
 ### Corrigido
