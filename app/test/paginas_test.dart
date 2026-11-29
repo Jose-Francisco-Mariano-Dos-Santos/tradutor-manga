@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:tradutor_manga/dados/biblioteca.dart';
 import 'package:tradutor_manga/nucleo/modelos.dart';
 import 'package:tradutor_manga/nucleo/motor.dart';
+import 'package:tradutor_manga/servicos/arquivos.dart';
 
 import 'fakes.dart';
 
@@ -128,6 +129,26 @@ void main() {
       }
       expect(c.dir.listSync(recursive: true).where((f) => f.path.endsWith('.reordenando')), isEmpty);
       expect(Capitulo(c.dir).ordemPaginas, 'data');
+    });
+
+    test('o que o seletor do Android devolve vira capítulo na ordem do download', () async {
+      // formato do canal tradutor/arquivos: na ordem da seleção, com cópia no cache
+      final itens = [
+        for (final (i, b) in baixados.indexed)
+          {
+            'nome': b.$1,
+            'caminho': (File('${dir.path}/importar/${i}_${b.$1}')
+                  ..createSync(recursive: true)
+                  ..writeAsBytesSync(png(ordemCerta.indexOf(b.$1) + 1, 50)))
+                .path,
+            'data': b.$2,
+            'selecao': i,
+          }
+      ];
+      final entradas = [for (final m in itens) entradaDoSeletor(m)];
+      final c = (await bib.importar('Cap', entradas, const Config()))!;
+      expect(larguras(c), List.generate(13, (i) => i + 1));
+      expect(entradas.first.data, baixados.first.$2);
     });
 
     test('capítulo antigo (sem os dados dos arquivos) explica o que fazer', () async {

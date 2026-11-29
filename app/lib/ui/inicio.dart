@@ -1,4 +1,3 @@
-import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../dados/biblioteca.dart';
@@ -80,19 +79,12 @@ class Inicio extends StatelessWidget {
       builder: (_) => _NovoCapitulo(processador.bib.ultimaConfig()),
     );
     if (cfg == null || !context.mounted) return;
-    final arquivos = await FilePicker.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: const ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif', 'zip', 'cbz'],
-    );
-    if (arquivos.isEmpty || !context.mounted) return;
+    final entradas = await escolherArquivos();
+    if (entradas == null || !context.mounted) return;
     final aviso = ScaffoldMessenger.of(context);
     aviso.showSnackBar(const SnackBar(content: Text('Copiando as páginas...')));
-    final datas = await datasDosArquivos(arquivos);
-    final cap = await processador.bib.importar(
-        cfg.$2,
-        [for (final (i, f) in arquivos.indexed) Entrada(f.name, f.readAsBytes, f.path, datas[i])],
-        cfg.$1,
-        ordemPaginas: cfg.$3);
+    final cap = await processador.bib.importar(cfg.$2, entradas, cfg.$1, ordemPaginas: cfg.$3);
+    await limparCopias(entradas);
     aviso.hideCurrentSnackBar();
     if (cap == null) {
       aviso.showSnackBar(const SnackBar(content: Text('Nenhuma imagem válida nos arquivos escolhidos.')));

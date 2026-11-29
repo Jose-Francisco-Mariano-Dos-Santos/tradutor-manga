@@ -1,30 +1,54 @@
-// Hora de modificação (≈ hora do download) dos arquivos escolhidos.
-// Imagens baixadas com nome aleatório (UUID) só ficam em ordem por ela; o
-// seletor copia o arquivo para o cache e a data original se perde, então ela
-// é lida no Android direto do arquivo original (MainActivity.kt).
+// Escolher os arquivos de um capítulo.
+//
+// Android: seletor próprio (MainActivity.kt) que devolve, para cada arquivo,
+// a hora de modificação do ORIGINAL (≈ hora do download) e a posição na
+// seleção. Imagens baixadas com nome aleatório (UUID) só ficam em ordem por
+// essa hora; o seletor genérico copia para o cache e a hora original se perde
+// (a da cópia daria uma ordem falsa).
+// PC: file_picker, que devolve o caminho do próprio arquivo (hora real).
 import 'dart:io';
 
-import 'package:android_file_picker/android_file_picker.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 
+import '../dados/biblioteca.dart';
+
 const _canal = MethodChannel('tradutor/arquivos');
 
-/// Uma data (ms) por arquivo, na mesma ordem; null quando não deu para saber.
-Future<List<int?>> datasDosArquivos(List<PlatformFile> arquivos) async {
-  final uris = [
-    for (final f in arquivos) (f is AndroidPlatformFile ? f.safHandle?.uri : null) ?? f.uri,
-  ];
+/// null = cancelado.
+Future<List<Entrada>?> escolherArquivos() async {
   if (Platform.isAndroid) {
-    try {
-      final r = await _canal.invokeListMethod<int?>('datas', {'uris': [for (final u in uris) u.toString()]});
-      if (r != null && r.length == arquivos.length) return r;
-    } catch (_) {}
+    final r = await _canal.invokeListMethod<Map>('escolher');
+    if (r == null || r.isEmpty) return null;
+    return [for (final m in r) entradaDoSeletor(m)];
   }
+  final arquivos = await FilePicker.pickFiles(
+    type: FileType.custom,
+    allowedExtensions: const ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif', 'zip', 'cbz'],
+  );
+  if (arquivos.isEmpty) return null;
   return [
-    for (final u in uris)
-      u.scheme == 'file' && File(u.toFilePath()).existsSync()
-          ? File(u.toFilePath()).lastModifiedSync().millisecondsSinceEpoch
-          : null
+    for (final f in arquivos)
+      Entrada(f.name, f.readAsBytes, f.path,
+          f.path != null && File(f.path!).existsSync() ? File(f.path!).lastModifiedSync().millisecondsSinceEpoch : null),
   ];
+}
+
+/// Um item devolvido pelo seletor do Android ({nome, caminho, data, selecao}).
+Entrada entradaDoSeletor(Map m) {
+  final caminho = m['caminho'] as String;
+  return Entrada(m['nome'] as String, () => File(caminho).readAsBytes(), caminho, (m['data'] as num?)?.toInt());
+}
+
+/// Apaga as cópias feitas pelo seletor (depois de importar).
+Future<void> limparCopias(List<Entrada> entradas) async {
+  if (!Platform.isAndroid) return;
+  for (final e in entradas) {
+    final c = e.caminho;
+    if (c != null && c.contains('/importar/')) {
+      try {
+        await File(c).delete();
+      } catch (_) {}
+    }
+  }
 }
