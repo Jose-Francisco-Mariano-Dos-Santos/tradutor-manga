@@ -29,6 +29,9 @@ abstract class Trilha {
   Future<List<Desenho>> finalizar(int pag, Map<String, String> traducoes);
   Future<List<String>> compor(int pag, List<Camada> camadas, String pasta, String chave, int qualidade);
   Future<void> descartar(int pag);
+
+  /// Palavras do idioma de origem (correção do OCR). Enviado uma vez.
+  Future<void> carregarDicionario(String idioma, Uint8List palavras);
 }
 
 abstract class Ocr {
@@ -44,6 +47,9 @@ abstract class Ambiente {
   Ocr criarOcr(String idioma);
   Tradutor criarTradutor(String de, String para, CacheTraducao cache);
   Future<List<Camada>> desenhar(List<Desenho> desenhos);
+
+  /// Lista de palavras do idioma (bytes, uma por linha), ou null se não houver.
+  Future<Uint8List?> dicionario(String idioma);
 }
 
 class AmbienteReal implements Ambiente {
@@ -66,6 +72,13 @@ class AmbienteReal implements Ambiente {
   Tradutor criarTradutor(String de, String para, CacheTraducao cache) => Tradutor(de, para, cache);
   @override
   Future<List<Camada>> desenhar(List<Desenho> desenhos) => desenharCamadas(desenhos);
+
+  @override
+  Future<Uint8List?> dicionario(String idioma) async {
+    if (idioma != 'en') return null;
+    final gz = await rootBundle.load('assets/dicionario/ingles.txt.gz');
+    return Uint8List.fromList(gzip.decode(gz.buffer.asUint8List()));
+  }
 }
 
 class Processador extends ChangeNotifier {
@@ -166,7 +179,17 @@ class Processador extends ChangeNotifier {
     return pend.first;
   }
 
+  final _dicionariosEnviados = <String>{};
+
   Future<void> _capitulo(Capitulo c) async {
+    final idioma = c.cfg.origem;
+    if (!_dicionariosEnviados.contains(idioma)) {
+      final palavras = await ambiente.dicionario(idioma);
+      if (palavras != null) {
+        await Future.wait([for (final t in _trilhas) t.carregarDicionario(idioma, palavras)]);
+      }
+      _dicionariosEnviados.add(idioma);
+    }
     final ocr = ambiente.criarOcr(c.cfg.origem);
     final trad = ambiente.criarTradutor(c.cfg.origem, c.cfg.destino, cacheTrad);
     try {

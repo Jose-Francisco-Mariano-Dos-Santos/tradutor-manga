@@ -9,6 +9,7 @@ import 'dart:typed_data';
 
 import 'package:opencv_core/opencv.dart' as cv;
 
+import '../nucleo/dicionario.dart';
 import '../nucleo/fonte.dart';
 import '../nucleo/imagem.dart';
 import '../nucleo/mascara.dart';
@@ -116,6 +117,10 @@ class Trabalhador implements Trilha {
   @override
   Future<void> descartar(int pag) => _pedir<Object?>('descartar', [pag]);
 
+  @override
+  Future<void> carregarDicionario(String idioma, Uint8List palavras) =>
+      _pedir<Object?>('dicionario', [idioma, TransferableTypedData.fromList([palavras])]);
+
   void fechar() {
     _isolate.kill(priority: Isolate.immediate);
     _resp.close();
@@ -154,6 +159,7 @@ Future<void> _principal((SendPort, TransferableTypedData) ini) async {
   final medidor = Medidor.deTtf(ttf.materialize().asUint8List());
   inpaintPadrao = _inpaintOpencv;
   final paginas = <int, _Pagina>{};
+  final dicionarios = <String, Dicionario>{};
   SendPort? resp;
   await for (final m in cmds) {
     if (m is SendPort) {
@@ -164,7 +170,9 @@ Future<void> _principal((SendPort, TransferableTypedData) ini) async {
     try {
       final valor = switch (cmd) {
         'abrir' => _abrir(paginas, a[0] as int, a[1] as String, a[2] as bool),
-        'analisar' => _analisar(paginas[a[0] as int]!, a[1] as List, a[2] as Map),
+        'analisar' => _analisar(paginas[a[0] as int]!, a[1] as List, a[2] as Map, dicionarios),
+        'dicionario' => dicionarios[a[0] as String] =
+            Dicionario((a[1] as TransferableTypedData).materialize().asUint8List()),
         'finalizar' => [
             for (final d in finalizar(paginas[a[0] as int]!.analise!, (a[1] as Map).cast<String, String>(), medidor))
               _desenhoParaLista(d)
@@ -203,8 +211,9 @@ List<Object?> _abrir(Map<int, _Pagina> paginas, int pag, String caminho, bool pr
   return [img.w, img.h, faixas];
 }
 
-List<Object?> _analisar(_Pagina p, List linhas, Map cfg) {
-  final a = analisar(p.img, [for (final l in linhas) Linha.fromJson(l as Map)], Config.fromJson(cfg));
+List<Object?> _analisar(_Pagina p, List linhas, Map cfg, Map<String, Dicionario> dics) {
+  final c = Config.fromJson(cfg);
+  final a = analisar(p.img, [for (final l in linhas) Linha.fromJson(l as Map)], c, dic: dics[c.origem]);
   p.analise = a;
   return [a.textosFalas, a.textosArte, a.semTexto];
 }

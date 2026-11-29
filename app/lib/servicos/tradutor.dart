@@ -188,7 +188,7 @@ class Tradutor {
     await preparar();
     await Future.wait(faltam.map((t) async {
       try {
-        var r = (await _motor!.traduzir(t)).trim();
+        var r = restaurarTraducao(t, (await _motor!.traduzir(textoParaTraducao(t))).trim());
         if (traducaoSuspeita(t, r, de)) r = '';
         saida[t] = r;
         if (r.isNotEmpty) cache.put(_k(t), r);

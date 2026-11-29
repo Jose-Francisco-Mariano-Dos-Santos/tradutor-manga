@@ -71,6 +71,7 @@ flutter:
 
   assets:
     - assets/fontes/ComicNeue-Bold.ttf
+    - assets/dicionario/ingles.txt.gz
 
   fonts:
     - family: ComicNeue

@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'diagramador.dart';
+import 'dicionario.dart';
 import 'fonte.dart';
 import 'imagem.dart';
 import 'modelos.dart';
@@ -128,12 +129,13 @@ List<(int, int)> faixasDeConteudo(Img img, int altMax, {int margem = 24, int vao
 
 // ---------------------------------------------------------------- etapas
 
-Analise analisar(Img img, List<Linha> lidas, Config cfg) {
+/// [dic]: palavras do idioma de origem, para corrigir erros do OCR (inglês).
+Analise analisar(Img img, List<Linha> lidas, Config cfg, {Dicionario? dic}) {
   final linhas = filtrarRuido(lidas, cfg.origem, img.w, img.h);
   if (linhas.isEmpty) return Analise(img, cfg, linhas, [], {}, [], []);
   var grupos = agrupar(img, linhas);
   for (final g in grupos) {
-    g.original = montarOriginal(g, cfg.origem);
+    g.original = montarOriginal(g, cfg.origem, dic);
   }
   grupos = grupos.where((g) => valeTraduzir(g.original)).toList();
   final prontas = <Grupo, String>{};

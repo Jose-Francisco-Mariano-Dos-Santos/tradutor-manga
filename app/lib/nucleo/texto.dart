@@ -2,6 +2,7 @@
 // Porta direta do tradutor_manga.py v3.6 (mesmos limiares).
 import 'dart:math' as math;
 
+import 'dicionario.dart';
 import 'modelos.dart';
 import 'sfx_tabelas.dart';
 
@@ -91,7 +92,7 @@ String caixaDeFrase(String t) {
 }
 
 /// Junta as linhas do grupo na ordem de leitura.
-String montarOriginal(Grupo g, String idioma) {
+String montarOriginal(Grupo g, String idioma, [Dicionario? dic]) {
   var linhas = [...g.linhas];
   if (g.vertical) {
     linhas.sort((a, b) => a.x2 != b.x2 ? b.x2.compareTo(a.x2) : a.y1.compareTo(b.y1));
@@ -126,8 +127,28 @@ String montarOriginal(Grupo g, String idioma) {
   }
   if (sep.isNotEmpty) texto = texto.split(RegExp(r'\s+')).where((p) => p.isNotEmpty).join(' ');
   texto = limparOcr(texto, idioma);
+  if (idioma == 'en' && dic != null) texto = corrigirOcrIngles(texto, dic);
   if (idioma == 'en' && eMaiusculoTexto(texto)) texto = caixaDeFrase(texto);
   return texto;
+}
+
+final _tilAoFim = RegExp(r'[~〜～]+\s*$');
+
+/// Texto como vai para o tradutor. Pontuação de scanlation confunde o
+/// tradutor do aparelho (medido no celular: "Where am I?.." -> "Onde eu sou?",
+/// "Where am I?" -> "Onde estou?"):
+/// - "?.." / "!." / "?…" viram só "?" / "!"
+/// - "~" (tom de voz) sai; [restaurarTraducao] devolve no fim
+String textoParaTraducao(String t) {
+  t = t.replaceAllMapped(RegExp(r'([?!？！])\s*[.…。]+'), (m) => m[1]!);
+  t = t.replaceAll(RegExp(r'\s*[~〜～]+\s*'), ' ');
+  return t.split(RegExp(r'\s+')).where((p) => p.isNotEmpty).join(' ');
+}
+
+/// Devolve à tradução o que [textoParaTraducao] tirou do fim (o "~").
+String restaurarTraducao(String original, String traducao) {
+  if (_tilAoFim.hasMatch(original) && !_tilAoFim.hasMatch(traducao)) return '${traducao.trimRight()}~';
+  return traducao;
 }
 
 bool valeTraduzir(String texto) {

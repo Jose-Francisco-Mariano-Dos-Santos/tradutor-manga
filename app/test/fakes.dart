@@ -59,6 +59,10 @@ class TrilhaFalsa implements Trilha {
 
   @override
   Future<void> descartar(int pag) async => abertas.remove(pag);
+
+  final dicionarios = <String>[];
+  @override
+  Future<void> carregarDicionario(String idioma, Uint8List palavras) async => dicionarios.add(idioma);
 }
 
 class OcrFalso implements Ocr {
@@ -147,6 +151,10 @@ class AmbienteFalso implements Ambiente {
       Tradutor(de, para, cache, modelos: modelos, motor: (_, _) => motor);
   @override
   Future<List<Camada>> desenhar(List<Desenho> desenhos) async => [];
+
+  @override
+  Future<Uint8List?> dicionario(String idioma) async =>
+      idioma == 'en' ? Uint8List.fromList('am\nhello\ni\nwhere'.codeUnits) : null;
 
   void apagar() => raiz.deleteSync(recursive: true);
 }
