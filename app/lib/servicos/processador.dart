@@ -18,6 +18,7 @@ import '../dados/biblioteca.dart';
 import '../dados/preferencias.dart';
 import '../nucleo/modelos.dart';
 import '../nucleo/motor.dart';
+import '../nucleo/texto.dart';
 import 'ocr.dart';
 import 'render.dart';
 import 'trabalhador.dart';
@@ -152,6 +153,7 @@ class Processador extends ChangeNotifier {
   void priorizar(Capitulo c, String k) => _prioridade[c.nome] = k;
 
   void refazer(Capitulo c, {required bool tudo}) {
+    if (tudo) c.alerta = ''; // volta se o problema continuar
     for (final k in c.chaves) {
       final v = c.paginas[k]!;
       if (tudo || v.startsWith('falha') || v == 'pendente') c.paginas[k] = 'pendente';
@@ -256,6 +258,7 @@ class Processador extends ChangeNotifier {
       c.dims[k] = [ab.w, ab.h];
       final linhas = salvo ?? await ocr.ler(ab);
       if (salvo == null) c.salvarOcr(k, linhas);
+      _conferirLeitura(c, k, ab.w, linhas);
       etapa = 'falha_traducao';
       final (falas, arte, semTexto) = await t.analisar(pag, linhas, c.cfg);
       var falhouTraducao = false;
@@ -300,6 +303,37 @@ class Processador extends ChangeNotifier {
         c.versao[k] = (c.versao[k] ?? 0) + 1;
       } catch (_) {}
     }
+  }
+
+  /// Abaixo disto (largura da página) as letras ficam pequenas demais para o OCR.
+  static const larguraLegivel = 600;
+
+  /// Problemas que só o usuário resolve: idioma do capítulo trocado (o OCR
+  /// de outra escrita pula quase tudo) ou página pequena demais.
+  void _conferirLeitura(Capitulo c, String k, int largura, List<Linha> linhas) {
+    final provavel = escritaProvavel(linhas.map((l) => l.texto));
+    final origem = c.cfg.origem;
+    if (provavel != null && origem != 'en' && !escritaCombina(origem, provavel)) {
+      c.alerta = 'As páginas parecem estar em ${_nomesEscrita[provavel]}, mas o capítulo está como '
+          '${idiomas[origem]?.nome ?? origem}: boa parte do texto não foi lida. '
+          'Use ⋮ › Idioma original para trocar.';
+    } else if (largura < larguraLegivel && c.alerta.isEmpty) {
+      c.alerta = 'A página ${int.tryParse(k) ?? k} tem só $largura px de largura: pequena demais para ler '
+          'o texto. Use imagens maiores.';
+    }
+  }
+
+  static const _nomesEscrita = {'ko': 'coreano', 'ja': 'japonês', 'zh': 'chinês'};
+
+  /// Troca o idioma original e refaz tudo, lendo o texto de novo (o OCR
+  /// salvo foi feito com a escrita errada).
+  void mudarIdioma(Capitulo c, String origem) {
+    if (c.ativo) throw StateError('espere o capítulo terminar de traduzir');
+    final a = c.cfg;
+    c.cfg = Config(origem: origem, destino: a.destino, estilo: a.estilo, sfx: a.sfx, tradutor: a.tradutor);
+    final ocr = Directory('${c.dir.path}/ocr');
+    if (ocr.existsSync()) ocr.deleteSync(recursive: true);
+    refazer(c, tudo: true);
   }
 
   void _avisar(String? msg) {

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -80,6 +81,36 @@ void main() {
       expect(d.elipse, isNull);
       expect(d.tam, inInclusiveRange(8, 90));
     }
+  });
+
+  test('REGRESSÃO: texto vertical fora do balão não vira um bloco gigante sobre o desenho', () {
+    // página real (mangá colorido 1280 px): coluna "異界を滅ぼした後" de 31x196 px
+    // sobre o desenho virava 5 linhas de ~230 px com letra de 32 px
+    final r = math.Random(4);
+    final img = Img.vazia(1280, 1800);
+    for (var i = 0; i < img.px.length; i += 3) {
+      final v = 90 + r.nextInt(120); // desenho com textura, sem fundo liso
+      img.px[i] = v;
+      img.px[i + 1] = (v * 0.8).toInt();
+      img.px[i + 2] = 60;
+    }
+    for (var k = 0; k < 8; k++) {
+      // 8 "ideogramas" pretos empilhados na coluna
+      for (var y = 1184 + k * 24; y < 1184 + k * 24 + 20; y++) {
+        for (var x = 406; x < 431; x++) {
+          if ((x + y) % 5 != 0) img.px.fillRange((y * 1280 + x) * 3, (y * 1280 + x) * 3 + 3, 15);
+        }
+      }
+    }
+    final linha = Linha(403, 1182, 434, 1378, '異界を滅ぼした後', 0.6);
+    const trad = 'Depois de destruir o outro mundo';
+    final a = analisar(img, [linha], const Config(origem: 'ja', sfx: 'traduzir'));
+    expect(a.grupos.single.tipo, isNot('balao'));
+    final d = finalizar(a, {a.grupos.single.original: trad}, medidor).single;
+    final larg = d.linhas.map((l) => medidor.largura(d.tam, l)).reduce(math.max);
+    final area = larg * d.linhas.length * d.tam * 1.2;
+    expect(area, lessThan(2.5 * 31 * 196), reason: 'tam ${d.tam}, ${d.linhas}');
+    expect(d.tam, greaterThanOrEqualTo(12)); // ainda legível
   });
 
   test('compor aplica alfa', () {

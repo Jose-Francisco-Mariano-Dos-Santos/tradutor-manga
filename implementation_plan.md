@@ -42,7 +42,12 @@ o app mostra o erro de cota (429/456) e cai no próximo motor da lista.
 - Testes: `MockClient` (formato do pedido, lote, erros, fallback offline, chave nunca gravada em arquivo).
 - Script Python: `--tradutor deepl` + `DEEPL_KEY` (mesma ordem de fallback).
 
-## Fase 2 — Texto fora de balão: detecção, limpeza e encaixe
+## Fase 2 — Texto fora de balão: detecção, limpeza e encaixe — EM ANDAMENTO
+
+Feito (app 1.4.1): reconstrução (difundir + PatchMatch, `lib/nucleo/reconstruir.dart`), agrupamento
+de narração por alinhamento (`juntarColunasAlinhadas`), teto de fonte pela área fora de balão
+(`tetoPelaArea`), alerta de idioma trocado/página pequena. Falta: classificação por bordas/variância,
+tipo `caixa`, posição livre perto do original + caixa semitransparente.
 
 Detecção:
 - `[MODIFY] lib/nucleo/imagem.dart` — classificar `arte`/`liso` também por **densidade de bordas** e **variância local** em volta da linha (hoje só "anel liso ≥ 78%"); legendas em caixa retangular viram `caixa` (novo tipo: retângulo fechado, pinta liso).

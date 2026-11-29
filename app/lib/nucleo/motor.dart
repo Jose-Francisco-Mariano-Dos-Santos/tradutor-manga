@@ -184,6 +184,19 @@ const _cinza = [20, 20, 20], _branco = [255, 255, 255], _preto = [10, 10, 10];
   return (txt, lum(txt) > 128 ? _preto : _branco);
 }
 
+/// Fora do balão não há borda que segure o texto: a tradução ocupa no máximo
+/// [fatorAreaFora] vezes a área do original (vertical em japonês/chinês vira
+/// várias linhas horizontais e cobria o desenho com letra grande).
+const fatorAreaFora = 1.6; // na prática ~2x: as quebras de linha sobram espaço
+
+/// Maior tamanho de fonte (px) em que a tradução de [g] cabe nessa área.
+int tetoPelaArea(Grupo g, Medidor fonte) {
+  final (x1, y1, x2, y2) = g.caixa;
+  final porPx = fonte.largura(100, g.traducao) / 100; // largura por px de fonte
+  if (porPx <= 0) return 1 << 20;
+  return math.sqrt(fatorAreaFora * (x2 - x1) * (y2 - y1) / (porPx * 1.2)).floor();
+}
+
 /// Limpa o texto original e planeja o encaixe das traduções.
 /// [traducoes]: original -> tradução ("" = deixar o original).
 List<Desenho> finalizar(Analise a, Map<String, String> traducoes, Medidor fonte, {FuncInpaint? inpaint}) {
@@ -203,9 +216,11 @@ List<Desenho> finalizar(Analise a, Map<String, String> traducoes, Medidor fonte,
   var tetoFala = W / 22;
   if (corpoPag > 0) tetoFala = math.min(tetoFala, math.max(1.35 * corpoPag, W / 70));
   final tetoArte = corpoPag == 0 ? W / 10 : math.min(W / 10, math.max(3 * corpoPag, W / 30));
+  final sminPag = math.max(9, math.min(W, 1600) ~/ 105);
   for (final g in validos) {
     final base = g.tipo == 'arte' ? math.min(g.corpo, tetoArte) : math.min(math.max(g.corpo, 0.9 * corpoPag), tetoFala);
     g.tamanhoMax = math.max(10, fonte.tamanhoParaMaiuscula(base * 1.02));
+    if (g.tipo != 'balao') g.tamanhoMax = math.min(g.tamanhoMax, math.max(sminPag, tetoPelaArea(g, fonte)));
   }
   final caixas = [for (final g in validos) (g, g.caixa)];
   final prontos = <Grupo>[];
@@ -221,7 +236,6 @@ List<Desenho> finalizar(Analise a, Map<String, String> traducoes, Medidor fonte,
       r.area = area;
     }
   }
-  final sminPag = math.max(9, math.min(W, 1600) ~/ 105);
   for (final g in prontos) {
     try {
       g.plano = _planejar(diag, g, sminPag, caixas);

@@ -31,6 +31,33 @@ List<String> _chars(String t) => t.runes.map(String.fromCharCode).toList();
 bool _isAlpha(String c) => _reLetra.hasMatch(c);
 
 /// Descarta lixo do OCR e recorta caixas que saem da página.
+/// Idioma asiático que a escrita lida indica: 'ko' (hangul), 'ja' (kana) ou
+/// 'zh' (só ideogramas); null = pouco texto asiático para dizer. Avisa
+/// capítulo criado com o idioma errado (o OCR chinês não lê kana).
+String? escritaProvavel(Iterable<String> textos) {
+  var hangul = 0, kana = 0, han = 0;
+  for (final t in textos) {
+    for (final r in t.runes) {
+      if ((r >= 0xAC00 && r <= 0xD7AF) || (r >= 0x1100 && r <= 0x11FF) || (r >= 0x3130 && r <= 0x318F)) {
+        hangul++;
+      } else if (r >= 0x3041 && r <= 0x30FA) {
+        kana++;
+      } else if ((r >= 0x4E00 && r <= 0x9FFF) || (r >= 0x3400 && r <= 0x4DBF)) {
+        han++;
+      }
+    }
+  }
+  final total = hangul + kana + han;
+  if (total < 6) return null;
+  if (hangul > 0.5 * total) return 'ko';
+  if (kana >= 0.15 * total) return 'ja';
+  if (han > 0.85 * total) return 'zh';
+  return null;
+}
+
+/// A escrita detectada combina com o idioma do capítulo? (zh-tw = chinês)
+bool escritaCombina(String origem, String provavel) => origem == provavel || (provavel == 'zh' && origem.startsWith('zh'));
+
 List<Linha> filtrarRuido(List<Linha> linhas, String idioma, int largura, int altura) {
   final esperado = _re('[${idiomas[idioma]!.letras}${latino}0-9]');
   final saida = <Linha>[];

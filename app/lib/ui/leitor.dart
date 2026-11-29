@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../dados/biblioteca.dart';
+import '../nucleo/texto.dart';
 import '../servicos/processador.dart';
 
 const rotulos = {
@@ -41,6 +42,7 @@ class Leitor extends StatelessWidget {
                   if (!c.ativo && c.falhas > 0) const PopupMenuItem(value: 'falhas', child: Text('Tentar de novo as falhas')),
                   if (!c.ativo) const PopupMenuItem(value: 'tudo', child: Text('Refazer o capítulo todo')),
                   if (!c.ativo) const PopupMenuItem(value: 'ordem', child: Text('Ordem das páginas…')),
+                  if (!c.ativo) const PopupMenuItem(value: 'idioma', child: Text('Idioma original…')),
                   const PopupMenuItem(value: 'cbz', child: Text('Exportar .cbz')),
                   const PopupMenuItem(value: 'apagar', child: Text('Apagar capítulo')),
                 ],
@@ -49,6 +51,17 @@ class Leitor extends StatelessWidget {
           ),
           body: CustomScrollView(
             slivers: [
+              if (c.alerta.isNotEmpty)
+                SliverToBoxAdapter(
+                  child: Card(
+                    key: const ValueKey('alerta'),
+                    color: const Color(0xFF3A2A10),
+                    child: ListTile(
+                      leading: const Icon(Icons.warning_amber, color: Colors.amber),
+                      title: Text(c.alerta),
+                    ),
+                  ),
+                ),
               if (c.ativo)
                 SliverToBoxAdapter(
                   child: Padding(
@@ -120,6 +133,27 @@ class Leitor extends StatelessWidget {
           aviso.showSnackBar(SnackBar(content: Text('Páginas em ordem: ${ordensPaginas[usado] ?? usado}')));
         } on StateError catch (e) {
           aviso.showSnackBar(SnackBar(content: Text(e.message)));
+        }
+      case 'idioma':
+        final novo = await showDialog<String>(
+          context: context,
+          builder: (_) => SimpleDialog(
+            title: const Text('Idioma original'),
+            children: [
+              for (final e in idiomas.entries)
+                ListTile(
+                  title: Text(e.value.nome),
+                  trailing: c.cfg.origem == e.key ? const Icon(Icons.check) : null,
+                  onTap: () => Navigator.pop(context, e.key),
+                ),
+            ],
+          ),
+        );
+        if (novo == null || novo == c.cfg.origem || !context.mounted) return;
+        try {
+          processador.mudarIdioma(c, novo);
+        } on StateError catch (e) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
         }
       case 'cbz':
         final f = await processador.exportar(c);

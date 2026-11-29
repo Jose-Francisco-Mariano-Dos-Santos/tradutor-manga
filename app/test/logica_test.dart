@@ -147,4 +147,59 @@ void main() {
       expect(estrutura(tinta, rects).d, direto.d, reason: 'caso $caso');
     }
   });
+
+  test('escritaProvavel: kana = japonês, hangul = coreano, só ideogramas = chinês', () {
+    // o que o OCR chinês leu na página japonesa real
+    expect(escritaProvavel(['その後:', 'それでは', '異界之减ぼ山大後']), 'ja');
+    // o que o OCR japonês leu (bem mais texto, ainda japonês)
+    expect(escritaProvavel(['勇者ア レクシアは', 'カルロと幸せな家庭を', '縦いたという']), 'ja');
+    expect(escritaProvavel(['안녕하세요', '같이 가자!']), 'ko');
+    expect(escritaProvavel(['我們一起去吧', '今天天氣很好']), 'zh');
+    expect(escritaProvavel(['Hello there', 'OK']), isNull); // sem texto asiático
+    expect(escritaProvavel(['山']), isNull); // pouco para dizer
+    expect(escritaCombina('zh-tw', 'zh'), isTrue);
+    expect(escritaCombina('zh', 'ja'), isFalse);
+    expect(escritaCombina('ja', 'ja'), isTrue);
+  });
+
+  group('REGRESSÃO: narração vertical em colunas (página real)', () {
+    // 3 colunas alinhadas no topo; a da esquerda, sobre a capa clara, virava "balão"
+    Linha col(int x1, int x2, int y2, String t) => Linha(x1, 1371, x2, y2, t);
+    test('coluna tomada por balão volta para a narração vizinha', () {
+      final r = juntarColunasAlinhadas([
+        Grupo([col(233, 260, 1518, '築いたという')], 'balao'),
+        Grupo([col(262, 291, 1620, 'カルロと幸せな家庭を'), col(293, 322, 1570, '勇者アレクシアは')], 'arte'),
+      ]);
+      expect(r, hasLength(1));
+      expect(r.single.tipo, 'arte');
+      expect(r.single.linhas, hasLength(3));
+      expect(r.single.regiao, isNull); // área recalculada fora de balão
+    });
+
+    test('dois balões lado a lado não se juntam; colunas desalinhadas ou longe também não', () {
+      final balao = [
+        Grupo([col(233, 260, 1518, 'a')], 'balao'),
+        Grupo([col(262, 291, 1620, 'b')], 'balao'),
+      ];
+      expect(juntarColunasAlinhadas(balao), hasLength(2));
+      final desalinhadas = [
+        Grupo([Linha(403, 1182, 432, 1379, '異界を減ばした後')], 'arte'),
+        Grupo([col(433, 460, 1600, 'x')], 'arte'), // começa 189 px abaixo
+      ];
+      expect(juntarColunasAlinhadas(desalinhadas), hasLength(2));
+      final longe = [
+        Grupo([col(100, 128, 1500, 'a')], 'arte'),
+        Grupo([col(200, 228, 1500, 'b')], 'arte'),
+      ];
+      expect(juntarColunasAlinhadas(longe), hasLength(2));
+    });
+
+    test('narração horizontal alinhada à esquerda também junta', () {
+      final r = juntarColunasAlinhadas([
+        Grupo([Linha(60, 100, 400, 124, 'THAT DAY')], 'balao'),
+        Grupo([Linha(60, 130, 330, 154, 'EVERYTHING CHANGED')], 'liso'),
+      ]);
+      expect(r.single.tipo, 'liso');
+    });
+  });
 }

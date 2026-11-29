@@ -207,6 +207,9 @@ class Capitulo {
   Map<String, InfoArquivo> arquivos = {}; // página -> arquivo de onde veio
   String ordemPaginas = ''; // critério usado ('' = capítulo antigo, sem os dados)
 
+  /// Problema que o usuário resolve (idioma trocado, página pequena demais); '' = nenhum.
+  String alerta = '';
+
   Capitulo(this.dir) {
     try {
       final j = jsonDecode(File('${dir.path}/estado.json').readAsStringSync()) as Map;
@@ -222,6 +225,7 @@ class Capitulo {
         for (final e in (j['arquivos'] as Map? ?? {}).entries) e.key as String: InfoArquivo.fromJson(e.value as List)
       };
       ordemPaginas = j['ordemPaginas'] as String? ?? '';
+      alerta = j['alerta'] as String? ?? '';
     } catch (_) {
       cfg = const Config();
     }
@@ -266,6 +270,7 @@ class Capitulo {
       'origem': origem,
       'arquivos': {for (final e in arquivos.entries) e.key: e.value.toJson()},
       'ordemPaginas': ordemPaginas,
+      if (alerta.isNotEmpty) 'alerta': alerta,
     }), flush: true);
     tmp.renameSync('${dir.path}/estado.json');
   }

@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tradutor_manga/dados/biblioteca.dart';
+import 'package:tradutor_manga/nucleo/modelos.dart';
 import 'package:tradutor_manga/nucleo/motor.dart';
 import 'package:tradutor_manga/servicos/processador.dart';
 
@@ -156,6 +157,59 @@ void main() {
     expect(f.existsSync(), isTrue);
     expect(File(f.path).lengthSync(), greaterThan(0));
     amb.apagar();
+  });
+
+  group('REGRESSÃO: capítulo "texto fora dos balões" (japonês criado como chinês)', () {
+    // o OCR chinês leu só "それでは"/"その後:" e o filtro do chinês jogou fora o kana
+    test('kana lido num capítulo em chinês -> alerta para trocar o idioma', () async {
+      final amb = AmbienteFalso();
+      final p = Processador(amb);
+      await p.iniciar();
+      amb.ocr.linhas = [Linha(935, 104, 955, 182, 'その後:'), Linha(1238, 533, 1258, 613, 'それでは')];
+      final cap = (await p.bib.importar('X', [Entrada('1.png', () async => png(800, 1200))],
+          const Config(origem: 'zh-tw', destino: 'pt')))!;
+      p.enfileirar(cap);
+      await p.ocioso();
+      expect(cap.alerta, allOf(contains('japonês'), contains('Chinês tradicional'), contains('Idioma original')));
+      expect(Capitulo(cap.dir).alerta, cap.alerta); // gravado no estado.json
+      amb.apagar();
+    });
+
+    test('trocar o idioma: lê o texto de novo com o OCR certo e o alerta some', () async {
+      final amb = AmbienteFalso();
+      final p = Processador(amb);
+      await p.iniciar();
+      amb.ocr.linhas = [Linha(935, 104, 955, 182, 'その後:'), Linha(1238, 533, 1258, 613, 'それでは')];
+      final cap = (await p.bib.importar('X', [Entrada('1.png', () async => png(800, 1200))],
+          const Config(origem: 'zh-tw', destino: 'pt', tradutor: 'groq')))!;
+      p.enfileirar(cap);
+      await p.ocioso();
+      p.mudarIdioma(cap, 'ja');
+      await p.ocioso();
+      expect(amb.ocr.leituras, 2); // OCR salvo (feito em chinês) descartado
+      expect(cap.cfg.origem, 'ja');
+      expect(cap.cfg.tradutor, 'groq'); // o resto da configuração fica
+      expect(cap.alerta, isEmpty);
+      expect(Capitulo(cap.dir).cfg.origem, 'ja');
+      amb.apagar();
+    });
+
+    test('página de 400 px -> alerta de imagem pequena; idioma certo não alerta', () async {
+      final (p, amb, cap) = await preparar(paginas: 1);
+      for (final t in amb.trilhas) {
+        t.largura = 400;
+      }
+      p.enfileirar(cap);
+      await p.ocioso();
+      expect(cap.alerta, contains('400 px'));
+      for (final t in amb.trilhas) {
+        t.largura = 1280;
+      }
+      p.refazer(cap, tudo: true);
+      await p.ocioso();
+      expect(cap.alerta, isEmpty); // coreano lido num capítulo em coreano
+      amb.apagar();
+    });
   });
 
   test('refazer no fim do capítulo: as páginas voltam para a fila (não fica "pronto" com pendentes)', () async {

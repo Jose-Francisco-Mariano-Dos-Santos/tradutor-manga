@@ -31,6 +31,7 @@ class TrilhaFalsa implements Trilha {
   final ordem = <String>[]; // páginas abertas, na ordem
   final abertas = <int>{};
   int vezesAnalisar = 0;
+  int largura = 800; // da página aberta
   Duration atraso;
   TrilhaFalsa([this.atraso = Duration.zero]);
 
@@ -40,7 +41,7 @@ class TrilhaFalsa implements Trilha {
     if (!File(caminho).existsSync()) throw const FileSystemException('sumiu');
     abertas.add(pag);
     ordem.add(caminho.split('/').last.split('.').first);
-    return Aberta(800, 1200, precisaOcr ? [FaixaOcr(0, 1, 1, 1, Uint8List(4))] : []);
+    return Aberta(largura, 1200, precisaOcr ? [FaixaOcr(0, 1, 1, 1, Uint8List(4))] : []);
   }
 
   @override

@@ -1,5 +1,30 @@
 # Histórico de versões
 
+## App 1.4.1 (versionCode 2401) — 2026-11-29
+
+Fase 2 (parte 1) + correções do capítulo de teste "texto fora dos balões".
+
+### Corrigido
+- **Capítulo criado com o idioma errado lia quase nada.** Um capítulo japonês
+  marcado como Chinês tradicional passava pelo OCR chinês, que não lê kana
+  (はい, それでは...): de 11 linhas, saíam 2. Agora o app reconhece a escrita
+  lida (kana = japonês, hangul = coreano) e mostra no leitor um alerta com a
+  solução; o novo **⋮ › Idioma original…** troca o idioma e lê tudo de novo.
+  Medido no celular com a página real: OCR japonês leu as 11 linhas.
+- **Texto fora do balão grande demais.** Uma coluna vertical de 31x196 px virava
+  um bloco de letra 33 px sobre o desenho; agora a tradução fica no máximo
+  ~2x a área do original (na página real: letra de 31 para 22 px).
+- **Narração em colunas cortada em pedaços.** Colunas alinhadas e encostadas
+  ("勇者アレクシアは / カルロと幸せな家庭を / 築いたという") viravam grupos
+  separados e cada pedaço era traduzido sem o resto da frase; agora são uma fala.
+- Página pequena demais (menos de 600 px de largura) mostra um alerta: o texto
+  fica com ~8 px e nenhum OCR lê (medido: 400 px não leu nada nem ampliada).
+
+### Novo
+- **Reconstrução do fundo** onde o texto sai de cima do desenho: PatchMatch
+  (copia retalhos parecidos da vizinhança) em desenho e textura; borrão guiado
+  em degradê/céu; retícula continua ladrilhada. Antes: mancha lisa do TELEA.
+
 ## App 1.4.0 (versionCode 2400) e script — 2026-11-29
 
 ### Novo

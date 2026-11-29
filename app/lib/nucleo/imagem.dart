@@ -463,6 +463,49 @@ Mascara _so(Mascara m, Uint8List dono, int k) {
   return r;
 }
 
+/// Linhas vizinhas de um mesmo bloco de narração: colunas encostadas e
+/// alinhadas no topo (vertical) ou linhas seguidas alinhadas à esquerda ou
+/// no centro (horizontal).
+bool vizinhasAlinhadas(Linha a, Linha b) {
+  final ref = math.min(a.altura, b.altura);
+  if (a.vertical && b.vertical) {
+    final dx = math.max(0, math.max(a.x1, b.x1) - math.min(a.x2, b.x2));
+    final sobY = math.min(a.y2, b.y2) - math.max(a.y1, b.y1);
+    return dx < 0.9 * ref && (a.y1 - b.y1).abs() < 0.6 * ref && sobY > 0;
+  }
+  if (a.vertical || b.vertical) return false;
+  final dy = math.max(0, math.max(a.y1, b.y1) - math.min(a.y2, b.y2));
+  final sobX = math.min(a.x2, b.x2) - math.max(a.x1, b.x1);
+  final alinhadas = (a.x1 - b.x1).abs() < 0.6 * ref || (a.centro.$1 - b.centro.$1).abs() < 0.6 * ref;
+  return dy < 1.3 * ref && sobX > 0 && alinhadas && (a.altura - b.altura).abs() < 0.4 * math.max(a.altura, b.altura);
+}
+
+/// Narração fora de balão cortada em pedaços: uma coluna sobre um trecho
+/// liso do desenho (capa clara) virava "balão" sozinha e as vizinhas
+/// ficavam em outro grupo — cada pedaço traduzido sem o resto da frase.
+/// Junta grupos com linhas [vizinhasAlinhadas], desde que pelo menos um
+/// esteja fora de balão (dois balões nunca se juntam). O resultado fica
+/// fora de balão (área recalculada).
+List<Grupo> juntarColunasAlinhadas(List<Grupo> grupos) {
+  final gs = [...grupos];
+  var mudou = true;
+  while (mudou) {
+    mudou = false;
+    for (var i = 0; i < gs.length && !mudou; i++) {
+      for (var j = i + 1; j < gs.length && !mudou; j++) {
+        final a = gs[i], b = gs[j];
+        if (a.tipo == 'balao' && b.tipo == 'balao') continue;
+        if (!a.linhas.any((la) => b.linhas.any((lb) => vizinhasAlinhadas(la, lb)))) continue;
+        final fora = a.tipo == 'balao' ? b : a;
+        gs[i] = Grupo([...a.linhas, ...b.linhas], fora.tipo, fora.cor);
+        gs.removeAt(j);
+        mudou = true;
+      }
+    }
+  }
+  return gs;
+}
+
 List<Grupo> agrupar(Img img, List<Linha> linhas) {
   final W = img.w, H = img.h;
   final infos = [for (final l in linhas) analisarFundo(img, l, linhas)];
@@ -523,12 +566,13 @@ List<Grupo> agrupar(Img img, List<Linha> linhas) {
         ? Grupo(cl, 'liso', lisos.first.$2)
         : Grupo(cl, 'arte', infos[idx.first].$2));
   }
-  for (final g in grupos) {
+  final juntos = juntarColunasAlinhadas(grupos);
+  for (final g in juntos) {
     g.regiao ??= regiaoAberta(img, g);
     marcarTinta(img, g);
   }
-  grupos.sort((a, b) => a.caixa.$2 != b.caixa.$2 ? a.caixa.$2.compareTo(b.caixa.$2) : a.caixa.$1.compareTo(b.caixa.$1));
-  return grupos;
+  juntos.sort((a, b) => a.caixa.$2 != b.caixa.$2 ? a.caixa.$2.compareTo(b.caixa.$2) : a.caixa.$1.compareTo(b.caixa.$1));
+  return juntos;
 }
 
 /// Cor predominante das letras originais (o que não é fundo).

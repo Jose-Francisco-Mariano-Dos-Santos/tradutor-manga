@@ -58,22 +58,24 @@ tradutor-manga/
     │   │   ├── modelos.dart     Linha (caixa do OCR, corpo/altura), Regiao, Grupo, Plano, mediana
     │   │   ├── mascara.dart     Mascara(Uint8List): propagar (inundação O(N)), rotular, dilatar (L1), preencherBuracos
     │   │   ├── imagem.dart      Img RGB; distCor; analisarFundo; estrutura; inundar; detectarBalao;
-    │   │   │                    furosEspalhados (retícula); agrupar; marcarTinta; tintaSobreArte;
+    │   │   │                    furosEspalhados (retícula); agrupar; juntarColunasAlinhadas (narração em colunas);
+    │   │   │                    marcarTinta; tintaSobreArte;
     │   │   │                    regiaoAberta; limparGrupo; reconstruir (copiarTextura → difundir se a borda
     │   │   │                    é suave → patchMatch → inpaint TELEA); virarArte
     │   │   ├── reconstruir.dart difundir (borrão guiado, pirâmide), patchMatch (multiescala, votação),
     │   │   │                    variacaoDaBorda, dilatarQuadrado
-    │   │   ├── motor.dart       Config; faixasDeConteudo (OCR); analisar → Analise; finalizar → Desenho;
-    │   │   │                    coresDoGrupo; tetos de fonte; compor (camadas RGBA)
+    │   │   ├── motor.dart       Config (+tradutor); faixasDeConteudo (OCR); analisar → Analise; finalizar → Desenho;
+    │   │   │                    coresDoGrupo; tetos de fonte (tetoPelaArea fora de balão); compor (camadas RGBA)
     │   │   ├── diagramador.dart encaixar texto no balão: vaos, larguras, quebrar, tentar, colarCurtas, centrosCandidatos
     │   │   ├── fonte.dart       Medidor: larguras/altura lidas do .ttf (cmap/hmtx/OS2), limpar caracteres
-    │   │   ├── texto.dart       idiomas/destinos; filtrarRuido; limparOcr; montarOriginal; traduzirSfx;
+    │   │   ├── texto.dart       idiomas/destinos; escritaProvavel/escritaCombina (idioma trocado); filtrarRuido; limparOcr; montarOriginal; traduzirSfx;
     │   │   │                    pareceFrase; ordemDeLeitura; arrumarTraducao; textoParaTraducao/restaurarTraducao
     │   │   ├── dicionario.dart  Dicionario (busca binária em bytes); corrigirOcrIngles (confusões do OCR)
     │   │   └── sfx_tabelas.dart GERADO do Python (_SFX_*, riso): não editar à mão
     │   ├── servicos/          tudo que depende do aparelho
     │   │   ├── processador.dart esteira: Ambiente/Trilha/Ocr (injetáveis), fila, prioridade da página na tela,
-    │   │   │                    falhas por etapa, avisos, refazer, apagar, ordem, reordenarPaginas
+    │   │   │                    falhas por etapa, avisos, alerta do capítulo (idioma trocado, página pequena),
+    │   │   │                    mudarIdioma, refazer, apagar, ordem, reordenarPaginas
     │   │   ├── trabalhador.dart isolate de trabalho (OpenCV): abrir/analisar/finalizar/compor; decodificar;
     │   │   │                    gravarTiles (JPEG ≤ 4000 px); inpaint TELEA; dicionário por idioma
     │   │   ├── ocr.dart         LeitorOcr (ML Kit por escrita), scriptDo, removerDuplicadas
@@ -94,12 +96,13 @@ tradutor-manga/
     │   ├── dados/
     │   │   ├── preferencias.dart Preferencias (cadeia de motores + extras em tradutores.json; ordemPara/motores),
     │   │   │                    Cofre/CofreSeguro (chaves só no flutter_secure_storage)
-    │   │   └── biblioteca.dart  Capitulo (estado.json, orig/, ocr/, k_N.jpg); importar (.zip/.cbz/imagens);
+    │   │   └── biblioteca.dart  Capitulo (estado.json com alerta, orig/, ocr/, k_N.jpg); importar (.zip/.cbz/imagens);
     │   │                        dimensoes (cabeçalho); ordens/ordenarCapitulos; ordensPaginas/ordenarPaginas;
     │   │                        reordenarPaginas; exportarCbz; ordemNatural
     │   └── ui/
     │       ├── inicio.dart      lista de capítulos, menu de ordem, "Novo capítulo" (idiomas, tradutor, estilo, SFX, ordem das páginas)
-    │       ├── leitor.dart      páginas em tiles, faixa de falha, menu (refazer, ordem das páginas, .cbz, apagar)
+    │       ├── leitor.dart      páginas em tiles, alerta, faixa de falha, menu (refazer, ordem das páginas,
+    │       │                    idioma original, .cbz, apagar)
     │       └── config.dart      idiomas baixados (ML Kit), seção Tradutor (ligar/ordem/chave/testar), limpar cache, desempenho
     ├── android/
     │   ├── app/build.gradle.kts  minSdk 24, ML Kit (coreano/japonês/chinês), R8, profile = app de teste
@@ -157,9 +160,10 @@ Diagnóstico com páginas reais: `app/tool/grupos.dart` (como as falas são agru
 - **Teste no aparelho só pelo app de teste** `…tradutor_manga.teste` (build profile). Nunca instalar/desinstalar o pacote normal em teste: apaga os capítulos do usuário.
 - **Celular do usuário** (moto g75, USB) **só com aviso**: ele usa o aparelho. Peça antes de conectar/usar. Diagnóstico com dados reais: instalar o build *debug* por cima (mesma chave), ler com `adb shell run-as com.tradutormanga.tradutor_manga`, depois reinstalar o release.
 - **PC tem 6 GB de RAM**: emulador + Gradle juntos derrubam o emulador. Compilar primeiro, ligar o emulador depois.
-- **versionCode** sobe a cada release e é igual em todos os APKs (`force-version-code-ignoring-abi`); atual em `app/pubspec.yaml` (1.4.0+2400). A 1.0.0 distribuída usava 2001.
+- **versionCode** sobe a cada release e é igual em todos os APKs (`force-version-code-ignoring-abi`); atual em `app/pubspec.yaml` (1.4.1+2401). A 1.0.0 distribuída usava 2001.
 - APK assinado com a **chave de debug deste PC** (atualizações só instalam por cima se compiladas aqui).
 - `nucleo/` não pode importar Flutter (`dart:ui`), senão sai do isolate e dos testes do host.
+- Experimento com páginas reais do usuário: arquivos só no scratchpad/fora do git (nada de mangá real em fixtures).
 - Velocidade importa (alvo: celular de até R$ 700): nada de laço por pixel na thread da interface; máscaras no isolate, OpenCV para codecs/inpaint.
 - Mudou o que vai para o tradutor? Suba `Tradutor.versaoCache` (senão traduções velhas voltam do cache).
 - Correção de bug = teste de regressão que **falha sem a correção** (conferir revertendo).
