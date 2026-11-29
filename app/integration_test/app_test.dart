@@ -103,6 +103,13 @@ void main() {
       }
       expect(cap.paginas.values.toSet(), {'ok'});
       expect(processador.aviso, isNull);
+
+      // REGRESSÃO (tradutor real): "Where am I?.." virava "Onde eu sou?"
+      final tr = Tradutor('en', 'pt', processador.cacheTrad);
+      final onde = (await tr.traduzir(['Where am I?..']))['Where am I?..']!;
+      print('TRADUCAO "Where am I?.." -> "$onde"');
+      expect(onde.toLowerCase(), contains('estou'));
+      await tr.fechar();
       // cópia da saída onde o adb consegue ler (pasta externa do app de teste)
       final ext = await getExternalStorageDirectory();
       if (ext != null) {

@@ -135,6 +135,20 @@ void main() {
       expect(motor.chamadas, 1);
     });
 
+    test('REGRESSÃO: tradução antiga do cache (antes da correção) não volta', () async {
+      cache.put('ko|pt|안녕하세요', 'tradução velha errada'); // chave da 1.1.0
+      expect(await novo().traduzir(['안녕하세요']), {'안녕하세요': 'Olá'});
+    });
+
+    test('vai ao tradutor sem a pontuação de scanlation; o "~" volta', () async {
+      final enviados = <String>[];
+      final m = _MotorEco(enviados);
+      final t = Tradutor('en', 'pt', cache, modelos: modelos, motor: (_, _) => m);
+      final r = await t.traduzir(['Where am I?..', 'Not bad at all~']);
+      expect(enviados, containsAll(['Where am I?', 'Not bad at all']));
+      expect(r['Not bad at all~'], endsWith('~'));
+    });
+
     test('baixa os modelos que faltam (origem e destino), uma vez', () async {
       await novo().traduzir(['안녕하세요']);
       expect(modelos.baixados, containsAll(['ko', 'pt']));
@@ -174,4 +188,17 @@ void main() {
     ]);
     expect(r.length, 2);
   });
+}
+
+class _MotorEco implements MotorTraducao {
+  final List<String> enviados;
+  _MotorEco(this.enviados);
+  @override
+  Future<String> traduzir(String texto) async {
+    enviados.add(texto);
+    return 'pt: $texto';
+  }
+
+  @override
+  Future<void> fechar() async {}
 }

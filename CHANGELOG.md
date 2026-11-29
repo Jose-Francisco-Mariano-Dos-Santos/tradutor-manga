@@ -1,5 +1,24 @@
 # Histórico de versões
 
+## App 1.2.0 (versionCode 2200) e script — 2026-11-28
+
+### Corrigido
+- **Tradução palavra por palavra** em falas com pontuação de scanlation:
+  "Where am I?.." virava "Onde eu sou?" (agora "Onde estou?"). O "?.."/"!." e o
+  "~" saem antes de traduzir; o "~" do fim volta depois. Medido no celular com
+  o tradutor real; o teste de integração confere essa frase.
+- **Erros do OCR em inglês** chegavam ao tradutor ("difpicult", "bepore",
+  "wretehed", "Ilike", "I'UE"...). Corretor conservador com lista de palavras:
+  26 de 507 linhas de um capítulo real corrigidas, nenhuma estragada.
+- Traduções feitas antes da correção não voltam do cache.
+- **Ordem dos capítulos no site:** o capítulo que terminava de processar por
+  último subia para o topo (a lista usava a modificação da pasta).
+
+### Novo
+- Ordenar capítulos, no site e no app: **automática** (obra + número do
+  capítulo), **nome do arquivo** (ordem natural) ou **ordem em que adicionei**.
+  A escolha fica salva e o anterior/próximo do leitor segue a mesma ordem.
+
 ## App 1.1.0 (versionCode 2100) — 2026-11-28
 
 ### Corrigido

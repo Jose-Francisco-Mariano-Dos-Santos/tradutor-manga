@@ -156,7 +156,10 @@ class Tradutor {
       : modelos = modelos ?? GerenciadorMlKit(),
         _criarMotor = motor ?? MotorMlKit.new;
 
-  String _k(String t) => '$de|$para|$t';
+  /// Sobe quando muda o que vai ao tradutor: traduções antigas do cache
+  /// (ex.: "Where am I?.." -> "Onde eu sou?") não voltam depois da correção.
+  static const versaoCache = 2;
+  String _k(String t) => 'v$versaoCache|$de|$para|$t';
   bool get mesmoIdioma => linguaDo(de) == linguaDo(para);
 
   /// Garante os dois modelos (origem e destino) no aparelho.
