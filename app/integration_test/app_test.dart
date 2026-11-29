@@ -14,6 +14,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:tradutor_manga/dados/biblioteca.dart';
+import 'package:tradutor_manga/dados/preferencias.dart';
 import 'package:tradutor_manga/nucleo/motor.dart';
 import 'package:tradutor_manga/servicos/processador.dart';
 import 'package:tradutor_manga/servicos/tradutor.dart';
@@ -118,6 +119,61 @@ void main() {
         }
         print('SAIDA ${ext.path}');
       }
+    });
+  });
+
+  // Tradutores online de verdade (HTTPS, Keystore, R8). Sem chave real: os
+  // servidores precisam recusar a chave falsa com mensagem legível e a página
+  // cai no ML Kit. Com chave (--dart-define=GROQ_KEY=... / DEEPL_KEY=...),
+  // traduz de verdade.
+  testWidgets('tradutores online: cofre, HTTPS real, erro legível e reserva no ML Kit', (t) async {
+    await t.runAsync(() async {
+      // cofre do Android (flutter_secure_storage) passando pelo R8
+      final cofre = CofreSeguro();
+      await cofre.gravar('teste_integracao', 'valor-123');
+      expect(await cofre.ler('teste_integracao'), 'valor-123');
+      await cofre.apagar('teste_integracao');
+      expect(await cofre.ler('teste_integracao'), isNull);
+
+      for (final (id, chave) in [('groq', 'gsk_chave_falsa_teste'), ('deepl', 'chave-falsa:fx')]) {
+        final m = criarMotorOnline(id, 'ko', 'pt', chave, '');
+        try {
+          await m.traduzirLote(['안녕하세요']);
+          fail('$id aceitou chave falsa');
+        } on ErroTraducao catch (e) {
+          print('ERRO $id (chave falsa): ${e.mensagem} [${e.status}]');
+          expect(e.status, anyOf(401, 403));
+          expect(e.mensagem, contains('chave inválida'));
+        } finally {
+          await m.fechar();
+        }
+      }
+
+      final dir = await getTemporaryDirectory();
+      final cache = CacheTraducao(File('${dir.path}/cache_integracao.jsonl'))..limpar();
+      final tr = Tradutor('ko', 'pt', cache, online: [criarMotorOnline('groq', 'ko', 'pt', 'gsk_falsa', '')]);
+      final r = await tr.traduzir(['안녕하세요!', '같이 가자!']);
+      print('RESERVA ${tr.aviso} -> $r');
+      expect(r.values.every((v) => v.isNotEmpty), isTrue);
+      expect(tr.aviso, allOf(contains('Groq: chave inválida'), contains('usando No aparelho')));
+      await tr.fechar();
+
+      for (final id in ['groq', 'deepl']) {
+        final chave = id == 'groq' ? const String.fromEnvironment('GROQ_KEY') : const String.fromEnvironment('DEEPL_KEY');
+        if (chave.isEmpty) continue;
+        final real = Tradutor('ko', 'pt', cache, online: [criarMotorOnline(id, 'ko', 'pt', chave, '')]);
+        final sw = Stopwatch()..start();
+        final falas = [for (final p in _falas) ...p];
+        final x = await real.traduzir(falas);
+        print('REAL $id em ${sw.elapsedMilliseconds} ms (aviso: ${real.aviso})');
+        for (final f in falas) {
+          print('  $f -> ${x[f]}');
+        }
+        expect(real.aviso, isNull);
+        expect(x.values.every((v) => v.isNotEmpty), isTrue);
+        await real.fechar();
+      }
+      cache.limpar();
     });
   });
 }
