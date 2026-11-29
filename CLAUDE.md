@@ -27,14 +27,14 @@ tradutor-manga/
 ├── CHANGELOG.md               o que mudou em cada versão (app e script)
 ├── .gitignore                 build/, .dart_tool/, dist/, *.apk, chaves (*.jks, key.properties)
 ├── .github/workflows/ci.yml   CI: testes Python (com/sem C), flutter analyze/test, APK + conferência R8
-├── dist/                      (fora do git) APKs gerados por scripts/release.sh
+├── dist/                      (fora do git) APKs: atual/ = versão nova, antigas/<versão>/ = anteriores
 ├── docs/
 │   ├── plano_app.md           plano original do app Flutter + situação das fases antigas
 │   ├── arquitetura_python.md  pipeline do script e otimizações da v3.6 (tabela de tempos)
 │   └── historico/             plano_v3.5.md, checklist_v3.5.md (revisão do script v3.5)
 ├── scripts/
 │   ├── testar.sh              tudo: Python + analyze + test (+ "aparelho" = integração)
-│   ├── release.sh             APKs 64/32 bits e universal em dist/ + conferir_apk.sh
+│   ├── release.sh             APKs 64/32 bits e universal em dist/atual/ (anterior → antigas/) + conferir_apk.sh
 │   ├── conferir_apk.sh        falha se o R8 removeu classes do ML Kit do APK
 │   └── conferir_arvore.sh     falha se um arquivo versionado não estiver nesta árvore
 ├── python/
@@ -194,7 +194,7 @@ Chaves das APIs: só no cofre do aparelho (`chave_<motor>` no flutter_secure_sto
 export PATH="$HOME/development/flutter/bin:$PATH"
 scripts/testar.sh            # Python + flutter analyze + flutter test
 scripts/testar.sh aparelho   # + integração no celular/emulador (OCR/tradução reais, R8 ligado)
-scripts/release.sh           # APKs em dist/ + conferência do R8 (scripts/conferir_apk.sh)
+scripts/release.sh           # APKs em dist/atual/ + conferência do R8 (scripts/conferir_apk.sh)
 cd app && dart compile exe tool/bench.dart -o /tmp/b && /tmp/b    # benchmark AOT do motor
 cd python && python3 -m unittest discover -s tests                # TRADUTOR_SO_NUMPY=1 = caminho do Termux
 ```

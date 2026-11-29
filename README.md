@@ -39,7 +39,7 @@ Pré-requisitos: Flutter (stable), Android SDK, Python 3 com `numpy` e `Pillow`.
 ```bash
 scripts/testar.sh            # Python + análise + testes de unidade do app
 scripts/testar.sh aparelho   # + teste de integração no celular/emulador conectado
-scripts/release.sh           # APKs em dist/ (com conferência do R8)
+scripts/release.sh           # APKs em dist/atual/ (a anterior vai para dist/antigas/), com conferência do R8
 ```
 
 - **Testes de unidade** (`app/test/`): lógica de texto e onomatopeias, máscaras,
