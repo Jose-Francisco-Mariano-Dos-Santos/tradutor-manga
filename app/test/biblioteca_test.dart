@@ -126,4 +126,48 @@ void main() {
     expect([for (final e in arq.files) e.name], ['0001.jpg', '0002.jpg', '0003.png']);
     expect(arq.files[0].readBytes(), [1]);
   });
+
+  group('ordem dos capítulos', () {
+    Future<Capitulo> cap(String nome, String arquivo) async {
+      final c = (await bib.importar(nome, [Entrada(arquivo, () async => png(5, 5))], const Config()))!;
+      await Future<void>.delayed(const Duration(milliseconds: 5)); // datas diferentes
+      return c;
+    }
+
+    test('número do capítulo', () {
+      expect(numeroCapitulo('Solo Leveling 12'), ('solo leveling', 12.0));
+      expect(numeroCapitulo('solo_leveling_cap12.5.cbz'), ('solo leveling', 12.5));
+      expect(numeroCapitulo('Chapter 136'), ('', 136.0));
+      expect(numeroCapitulo('Especial'), isNull);
+    });
+
+    test('automática, nome do arquivo e data', () async {
+      await cap('Cap 10', 'obra_010.png');
+      await cap('Cap 2', 'obra_002.png');
+      await cap('Extra', 'zzz.png');
+      await cap('Cap 1', 'obra_001.png');
+      List<String> nomes(String m) => [for (final c in ordenarCapitulos(bib.capitulos(), m)) c.nome];
+      expect(nomes('auto'), ['Cap 1', 'Cap 2', 'Cap 10', 'Extra']);
+      expect(nomes('nome'), ['Cap 1', 'Cap 2', 'Cap 10', 'Extra']);
+      expect(nomes('data'), ['Cap 10', 'Cap 2', 'Extra', 'Cap 1']);
+    });
+
+    test('REGRESSÃO: o capítulo que termina por último não sobe na lista', () async {
+      final a = await cap('Cap 1', 'c1.png');
+      await cap('Cap 2', 'c2.png');
+      a.paginas['001'] = 'ok'; // terminou de processar agora
+      a.salvar();
+      expect([for (final c in ordenarCapitulos(bib.capitulos(), 'data')) c.nome], ['Cap 1', 'Cap 2']);
+    });
+
+    test('origem = arquivo escolhido; escolha salva', () async {
+      final c = await cap('X', 'meu_capitulo_7.png');
+      expect(Biblioteca(bib.raiz).capitulo('X')!.origem, 'meu_capitulo_7.png');
+      expect(c.origem, 'meu_capitulo_7.png');
+      expect(bib.ordem, 'auto');
+      bib.ordem = 'nome';
+      expect(Biblioteca(bib.raiz).ordem, 'nome');
+      expect(() => bib.ordem = 'xyz', throwsArgumentError);
+    });
+  });
 }

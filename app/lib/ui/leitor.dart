@@ -23,7 +23,7 @@ class Leitor extends StatelessWidget {
         final c = _cap();
         if (c == null) return const Scaffold(body: Center(child: Text('Capítulo apagado.')));
         final ks = c.chaves;
-        final todos = processador.bib.capitulos()..sort((a, b) => a.criado.compareTo(b.criado));
+        final todos = processador.bib.ordenados(); // mesma ordem da lista
         final i = todos.indexWhere((x) => x.nome == nome);
         final ms = processador.msPorPagina;
         return Scaffold(

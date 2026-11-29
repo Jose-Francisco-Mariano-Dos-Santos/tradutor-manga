@@ -24,6 +24,18 @@ class Inicio extends StatelessWidget {
       appBar: AppBar(
         title: const Text('Tradutor de Mangá'),
         actions: [
+          ListenableBuilder(
+            listenable: processador,
+            builder: (context, _) => PopupMenuButton<String>(
+              icon: const Icon(Icons.sort),
+              tooltip: 'Ordenar capítulos',
+              onSelected: processador.mudarOrdem,
+              itemBuilder: (_) => [
+                for (final e in ordens.entries)
+                  CheckedPopupMenuItem(value: e.key, checked: processador.bib.ordem == e.key, child: Text(e.value)),
+              ],
+            ),
+          ),
           IconButton(
             icon: const Icon(Icons.settings_outlined),
             tooltip: 'Configurações',
@@ -39,7 +51,7 @@ class Inicio extends StatelessWidget {
       body: ListenableBuilder(
         listenable: processador,
         builder: (context, _) {
-          final caps = processador.bib.capitulos();
+          final caps = processador.bib.ordenados();
           return ListView(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 96),
             children: [

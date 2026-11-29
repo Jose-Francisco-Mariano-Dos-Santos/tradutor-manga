@@ -73,6 +73,56 @@ String _ext(String nome) {
   return null;
 }
 
+/// Critérios de ordem da lista de capítulos (mesmos do script Python).
+const ordens = {
+  'auto': 'Automática (número do capítulo)',
+  'nome': 'Nome do arquivo',
+  'data': 'Ordem em que adicionei',
+};
+
+/// ("solo leveling", 12.0) de "Solo Leveling 12" / "solo_leveling_cap12.5.cbz".
+(String, double)? numeroCapitulo(String texto) {
+  final t = texto.trim().replaceFirst(RegExp(r'\.(cbz|zip|jpe?g|png|webp|gif|bmp)$', caseSensitive: false), '');
+  final achados = RegExp(r'\d+(?:[.,]\d+)?').allMatches(t).toList();
+  if (achados.isEmpty) return null;
+  final m = achados.last;
+  final serie = t
+      .substring(0, m.start)
+      .replaceAll(RegExp(r'[_\-.]+'), ' ')
+      .replaceFirst(RegExp(r'\b(cap[ií]tulo|chapter|cap|ch|ep|epis[oó]dio)\.?\s*$', caseSensitive: false), '')
+      .trim()
+      .toLowerCase();
+  return (serie, double.parse(m[0]!.replaceAll(',', '.')));
+}
+
+/// auto: obra e número do capítulo (do nome ou do arquivo); sem número, pela
+/// data. nome: ordem natural do arquivo escolhido. data: ordem em que foram adicionados.
+List<Capitulo> ordenarCapitulos(Iterable<Capitulo> caps, String modo) {
+  int porData(Capitulo a, Capitulo b) => a.criado.compareTo(b.criado);
+  int cmp(Capitulo a, Capitulo b) {
+    switch (modo) {
+      case 'data':
+        return porData(a, b) != 0 ? porData(a, b) : compararNatural(a.nome, b.nome);
+      case 'nome':
+        final c = compararNatural(a.origem.isEmpty ? a.nome : a.origem, b.origem.isEmpty ? b.nome : b.origem);
+        return c != 0 ? c : porData(a, b);
+      default:
+        final na = numeroCapitulo(a.nome) ?? numeroCapitulo(a.origem);
+        final nb = numeroCapitulo(b.nome) ?? numeroCapitulo(b.origem);
+        if (na == null || nb == null) {
+          if (na != nb) return na == null ? 1 : -1; // com número primeiro
+          return porData(a, b);
+        }
+        final c = na.$1.compareTo(nb.$1);
+        if (c != 0) return c;
+        final d = na.$2.compareTo(nb.$2);
+        return d != 0 ? d : porData(a, b);
+    }
+  }
+
+  return caps.toList()..sort(cmp);
+}
+
 class Capitulo {
   final Directory dir;
   late Config cfg;
@@ -82,6 +132,7 @@ class Capitulo {
   Map<String, int> tiles = {};
   Map<String, int> versao = {};
   double criado = 0;
+  String origem = ''; // nome do arquivo escolhido (o .cbz ou a 1ª imagem)
 
   Capitulo(this.dir) {
     try {
@@ -93,6 +144,7 @@ class Capitulo {
       tiles = (j['tiles'] as Map? ?? {}).cast<String, int>();
       versao = (j['versao'] as Map? ?? {}).cast<String, int>();
       criado = (j['criado'] as num? ?? 0).toDouble();
+      origem = j['origem'] as String? ?? '';
     } catch (_) {
       cfg = const Config();
     }
@@ -134,6 +186,7 @@ class Capitulo {
       'tiles': tiles,
       'versao': versao,
       'criado': criado,
+      'origem': origem,
     }), flush: true);
     tmp.renameSync('${dir.path}/estado.json');
   }
@@ -172,6 +225,23 @@ class Biblioteca {
   Capitulo? capitulo(String nome) {
     capitulos();
     return _caps[nome];
+  }
+
+  /// Lista na ordem escolhida pelo usuário (salva em preferencias.json).
+  List<Capitulo> ordenados() => ordenarCapitulos(capitulos(), ordem);
+
+  String get ordem {
+    try {
+      final o = (jsonDecode(File('${raiz.path}/preferencias.json').readAsStringSync()) as Map)['ordem'];
+      return ordens.containsKey(o) ? o as String : 'auto';
+    } catch (_) {
+      return 'auto';
+    }
+  }
+
+  set ordem(String modo) {
+    if (!ordens.containsKey(modo)) throw ArgumentError.value(modo, 'modo');
+    File('${raiz.path}/preferencias.json').writeAsStringSync(jsonEncode({'ordem': modo}));
   }
 
   Config ultimaConfig() {
@@ -229,6 +299,7 @@ class Biblioteca {
     Directory('${cap.dir.path}/orig').createSync();
     cap.cfg = cfg;
     cap.criado = DateTime.now().millisecondsSinceEpoch / 1000;
+    cap.origem = ([for (final e in entradas) e.nome]..sort(compararNatural)).firstOrNull ?? '';
     final largura = todas.length < 1000 ? 3 : 5;
     var n = 0;
     for (final (_, ler) in todas) {

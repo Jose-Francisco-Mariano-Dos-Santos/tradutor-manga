@@ -106,9 +106,15 @@ class Processador extends ChangeNotifier {
     cacheTrad = CacheTraducao(File('${dados.path}/cache_traducao.jsonl'));
     _trilhas = await ambiente.criarTrilhas();
     // capítulos interrompidos (app fechado no meio) continuam sozinhos
-    for (final c in bib.capitulos().reversed) {
+    for (final c in ordenarCapitulos(bib.capitulos(), 'data')) {
       if (c.ativo) enfileirar(c);
     }
+  }
+
+  /// Muda o critério de ordem da lista (salvo) e atualiza as telas.
+  void mudarOrdem(String modo) {
+    bib.ordem = modo;
+    notifyListeners();
   }
 
   /// Termina quando a fila esvaziar (usado pelos testes).
