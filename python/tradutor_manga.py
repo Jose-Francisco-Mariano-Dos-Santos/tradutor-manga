@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Tradutor automático de mangá / manhwa / manhua  — v3.4
+Tradutor automático de mangá / manhwa / manhua  — v3.6
 ======================================================
 
 Lê o texto das páginas (OCR), descobre a forma de cada balão, apaga o texto
@@ -56,6 +56,7 @@ USO
 from __future__ import annotations
 
 import argparse
+import atexit
 import hashlib
 import io
 import json
@@ -86,10 +87,20 @@ try:                      # OpenCV é opcional (no celular roda sem)
 except Exception:         # ImportError ou .so quebrado (OSError) no Termux
     cv2 = None
 
+if os.environ.get("TRADUTOR_SO_NUMPY") == "1":
+    cv2 = None            # testes/diagnóstico: força o caminho sem bibliotecas em C
+
+ndi = None
+if cv2 is None and os.environ.get("TRADUTOR_SO_NUMPY") != "1":
+    try:                  # SciPy (vem com o EasyOCR no Termux): rotulagem em C
+        from scipy import ndimage as ndi
+    except Exception:
+        ndi = None
+
 if Image is not None:
     Image.MAX_IMAGE_PIXELS = 300_000_000     # webtoons são enormes; não é bomba
 
-VERSAO = "3.5"
+VERSAO = "3.6"
 PASTA_DADOS = Path(os.environ.get("TRADUTOR_MANGA_DADOS",
                                   Path.home() / ".tradutor_manga"))
 ARQUIVO_CHAVE = Path.home() / ".tradutor_manga_chave"
@@ -487,10 +498,7 @@ def pontos_de_corte(img: np.ndarray, fatia: int, sobra: int) -> list[tuple[int, 
     h = img.shape[0]
     if h <= fatia:
         return [(0, h)]
-    variacao = np.empty(h, np.float32)       # em blocos: pouca memória
-    for i in range(0, h, 2048):
-        bloco = img[i:i + 2048, :, 1] if img.ndim == 3 else img[i:i + 2048]
-        variacao[i:i + 2048] = bloco.astype(np.float32).std(axis=1)
+    variacao = _variacao_linhas(img)
     fatias, y = [], 0
     while y < h:
         alvo = y + fatia
@@ -569,7 +577,7 @@ def realcar_recorte(rec: np.ndarray, fator_max: float = 3.0) -> tuple[np.ndarray
     moldura = np.concatenate([a[:b].reshape(-1, 3), a[-b:].reshape(-1, 3),
                               a[:, :b].reshape(-1, 3), a[:, -b:].reshape(-1, 3)])
     fundo = np.median(moldura, axis=0)
-    d = np.abs(a - fundo).max(axis=2).astype(np.float32)
+    d = dist_cor(rec, fundo).astype(np.float32)
     lim = max(30.0, float(np.percentile(d, 99)))
     g = (255 - np.clip(d * 255 / lim, 0, 255)).astype(np.uint8)
     f = min(fator_max, 3.0 if min(h, w) < 60 else (2.5 if min(h, w) < 120 else 2.0))
@@ -583,6 +591,16 @@ def realcar_recorte(rec: np.ndarray, fator_max: float = 3.0) -> tuple[np.ndarray
 
 def _rotular(mascara: np.ndarray, maximo: int = 400) -> list[np.ndarray]:
     """Componentes conectados de uma máscara pequena (grade)."""
+    r = _rotulos(mascara)
+    if r is not None:
+        n, rot = r
+        if n <= 1:
+            return []
+        # mesma ordem do laço abaixo: pelo 1º pixel de cada componente
+        primeiro = np.full(n, rot.size)
+        np.minimum.at(primeiro, rot.ravel(), np.arange(rot.size))
+        ordem = np.argsort(primeiro[1:])[:maximo] + 1
+        return [rot == k for k in ordem]
     resto = mascara.copy()
     comps = []
     while resto.any() and len(comps) < maximo:
@@ -608,11 +626,10 @@ def parece_texto(img: np.ndarray, x1: int, y1: int, x2: int, y2: int):
     fora[y1 - b0:y2 - b0, x1 - a0:x2 - a0] = False
     if fora.sum() < 20:
         return None
-    d = np.abs(img[y1:y2, x1:x2].astype(np.int16)
-               - np.median(jan[fora], axis=0)).max(axis=2)
+    d = dist_cor(img[y1:y2, x1:x2], np.median(jan[fora], axis=0))
     # fundo do balão costuma ser a cor mais comum DENTRO do trecho também
     dentro = img[y1:y2, x1:x2].reshape(-1, 3).astype(np.int16)
-    d2 = np.abs(img[y1:y2, x1:x2].astype(np.int16) - np.median(dentro, axis=0)).max(axis=2)
+    d2 = dist_cor(img[y1:y2, x1:x2], np.median(dentro, axis=0))
     if np.percentile(d2, 50) < np.percentile(d, 50):
         d = d2
     limiar = max(30.0, 0.45 * float(np.percentile(d, 99)))   # adapta a texto borrado/claro
@@ -987,6 +1004,7 @@ class LeitorNuvem(_Repescagem):
     Chave grátis em https://ocr.space/ocrapi.
     """
     nome = "ocrspace"
+    junta_paginas = True          # várias páginas por pedido: vale pré-ler em bloco
     FATOR_MAX = 2.0               # recortes ampliados 2x (3x quase não ganha e custa mais)
     try:
         PROPORCAO = max(0.0, float(os.environ.get("TRADUTOR_REPESCAGEM_PROPORCAO", "1.0")))
@@ -1352,11 +1370,20 @@ class CacheOCR:
             pass
 
 
-def filtrar_ruido(linhas: list[Linha], idioma: str, largura_img: int) -> list[Linha]:
-    """Descarta lixo do OCR (letras de outras escritas, caixas absurdas)."""
+def filtrar_ruido(linhas: list[Linha], idioma: str, largura_img: int,
+                  altura_img: int | None = None) -> list[Linha]:
+    """Descarta lixo do OCR (letras de outras escritas, caixas absurdas).
+    Caixas que saem da página (arredondamento de escala do OCR) são
+    recortadas; fora dela de todo, descartadas."""
     esperado = re.compile(f"[{IDIOMAS[idioma][2]}{LATINO}0-9]")
     saida = []
     for l in linhas:
+        if altura_img is not None:
+            x1, x2 = max(0, l.x1), min(largura_img, l.x2)
+            y1, y2 = max(0, l.y1), min(altura_img, l.y2)
+            if x2 <= x1 or y2 <= y1:
+                continue
+            l = Linha(x1, y1, x2, y2, l.texto, l.conf)
         w, h = l.x2 - l.x1, l.y2 - l.y1
         if w < 3 or h < 5 or w > largura_img * 0.98:
             continue
@@ -1394,16 +1421,35 @@ def _cache_traducao() -> dict[str, str]:
     return _CACHE_TRAD
 
 
-def _gravar_cache_traducao():
+_CACHE_TRAD_GRAVADO = 0.0
+_CACHE_TRAD_SUJO = False
+
+
+def _gravar_cache_traducao(forcar: bool = True):
+    """Grava o cache de traduções. forcar=False: no máximo a cada 30 s (o
+    arquivo tem milhares de frases; regravar a cada página pesa no celular).
+    O fim do capítulo e a saída do programa gravam o que faltou."""
+    global _CACHE_TRAD_GRAVADO, _CACHE_TRAD_SUJO
+    if not forcar:
+        _CACHE_TRAD_SUJO = True
+        if time.time() - _CACHE_TRAD_GRAVADO < 30:
+            return
+    elif not _CACHE_TRAD_SUJO:
+        return
     with _TRAVA_TRAD:
+        _CACHE_TRAD_GRAVADO = time.time()
+        _CACHE_TRAD_SUJO = False
         c = _cache_traducao()
         if len(c) > LIMITE_CACHE_TRAD:            # mantém só os mais recentes
             for k in list(c)[:len(c) - LIMITE_CACHE_TRAD]:
                 del c[k]
         try:
-            salvar_json(PASTA_DADOS / "cache_traducao.json", c)
+            salvar_json(PASTA_DADOS / "cache_traducao.json", dict(c))
         except OSError:
             pass
+
+
+atexit.register(_gravar_cache_traducao)
 
 
 class Intraduzivel(Exception):
@@ -1519,11 +1565,8 @@ class Tradutor:
                         self._seguidas[nome] = self._seguidas.get(nome, 0) + 1
                         if self._seguidas[nome] >= 2:
                             self._bloqueado_ate[nome] = time.time() + self.CASTIGO
-            if sem_traduzir and all(self._bloqueado_ate.get(n, 0) <= time.time()
-                                    for n, _ in self.servicos):
-                raise Intraduzivel(texto)      # todos responderam, ninguém traduziu
             if sem_traduzir:
-                raise Intraduzivel(texto)
+                raise Intraduzivel(texto)      # quem respondeu devolveu igual
             if lote:
                 raise RuntimeError("o lote falhou")
             if time.time() - getattr(self, "_ultimo_sucesso", 0) < 60:
@@ -1604,7 +1647,7 @@ class Tradutor:
                 else:
                     self.falhou = True
         if novos:
-            _gravar_cache_traducao()
+            _gravar_cache_traducao(forcar=False)
         return [("" if self.cache.get(self._k(t), "") == INTRADUZIVEL
                  else self.cache.get(self._k(t), "")) for t in textos]
 
@@ -1709,7 +1752,7 @@ _SFX_JA = {   # chaves em katakana, sem ッ/ー (normalizado antes da busca)
     "ガシャン": ("CRASH", "CRASH", "CRASH"), "ガシャ": ("CRASH", "CRASH", "CRASH"),
     "ガタ": ("TREC", "RATTLE", "TRAC"), "パン": ("PÁ", "SLAP", "PAF"),
     "パチ": ("PLAC", "SNAP", "PLAC"), "バタ": ("PLAFT", "THUD", "PLAF"), "ドサ": ("TUM", "THUD", "PUM"),
-    "スッ": ("SUSH", "SWISH", "ZAS"), "ス": ("SUSH", "SWISH", "ZAS"), "シュ": ("VUSH", "WHOOSH", "ZAS"),
+    "ス": ("SUSH", "SWISH", "ZAS"), "シュ": ("VUSH", "WHOOSH", "ZAS"),
     "ヒュ": ("FIUUU", "WHOOSH", "FIUUU"), "ズバ": ("ZÁS", "SLASH", "ZAS"),
     "ザシュ": ("ZÁS", "SLASH", "ZAS"), "ピカ": ("FLASH", "FLASH", "DESTELLO"),
     "キラ": ("BRILHO", "SPARKLE", "BRILLO"), "ブル": ("TREME", "SHIVER", "TIEMBLA"),
@@ -1890,6 +1933,16 @@ def _janela(caixa, mx, my, W, H):
     return max(0, int(x1 - mx)), max(0, int(y1 - my)), min(W, int(x2 + mx)), min(H, int(y2 + my))
 
 
+def dist_cor(jan: np.ndarray, cor) -> np.ndarray:
+    """Maior diferença por canal entre cada pixel e uma cor (int16).
+    Canal a canal com np.maximum: ~4x mais rápido que .max(axis=2)."""
+    c = [int(v) for v in cor]
+    d = np.abs(jan[..., 0].astype(np.int16) - c[0])
+    np.maximum(d, np.abs(jan[..., 1].astype(np.int16) - c[1]), out=d)
+    np.maximum(d, np.abs(jan[..., 2].astype(np.int16) - c[2]), out=d)
+    return d
+
+
 def mascara_retangulos(linhas, x0, y0, x1, y1, m: int = 0) -> np.ndarray:
     mk = np.zeros((y1 - y0, x1 - x0), bool)
     for l in linhas:
@@ -1942,12 +1995,48 @@ def _ids_trechos(ok: np.ndarray) -> np.ndarray:
     return ids
 
 
+def _caixa_mascara(m: np.ndarray):
+    """(y0, y1, x0, x1) justos de uma máscara, ou None se vazia."""
+    lin = np.flatnonzero(m.any(axis=1))
+    if len(lin) == 0:
+        return None
+    col = np.flatnonzero(m.any(axis=0))
+    return int(lin[0]), int(lin[-1]) + 1, int(col[0]), int(col[-1]) + 1
+
+
+def _rotulos(m: np.ndarray):
+    """(n, rótulos) dos componentes 4-conectados, em C (OpenCV ou SciPy).
+    None se nenhum dos dois estiver instalado (aí usa o laço em numpy)."""
+    if cv2 is not None:
+        return cv2.connectedComponents(np.ascontiguousarray(m).view(np.uint8), connectivity=4)
+    if ndi is not None:
+        rot, n = ndi.label(m)             # estrutura padrão = 4-vizinhos
+        return n + 1, rot
+    return None
+
+
 def propagar(ok: np.ndarray, sementes: np.ndarray, max_iter: int = 200) -> np.ndarray:
     """Preenchimento (4-vizinhos) vetorizado: alterna linhas e colunas
     marcando trechos inteiros tocados. Rápido mesmo sem OpenCV/scipy."""
     reg = sementes & ok
     if not reg.any():
         return reg
+    cx = _caixa_mascara(ok)
+    y0, y1, x0, x1 = cx
+    if (y1 - y0) * (x1 - x0) < 0.7 * ok.size:
+        # só a caixa onde existe 'ok' (fora dela nada se propaga): bem
+        # mais rápido quando a máscara é pequena dentro de uma janela grande
+        out = np.zeros_like(reg)
+        out[y0:y1, x0:x1] = propagar(ok[y0:y1, x0:x1], reg[y0:y1, x0:x1], max_iter)
+        return out
+    r = _rotulos(ok) if ok.size > 4096 else None
+    if r is not None:
+        # componentes conectados em C (exato)
+        n, rot = r
+        tocados = np.zeros(int(n), bool)
+        tocados[rot[reg]] = True
+        tocados[0] = False
+        return tocados[rot]
     ids_l = _ids_trechos(ok)
     ids_c = _ids_trechos(ok.T).T
     nl, nc = ids_l.max() + 1, ids_c.max() + 1
@@ -1970,15 +2059,71 @@ def propagar(ok: np.ndarray, sementes: np.ndarray, max_iter: int = 200) -> np.nd
 
 def estrutura(tinta: np.ndarray, perto_do_texto: np.ndarray) -> np.ndarray:
     """Traços ligados a algo FORA da área do texto (borda do balão, desenho).
-    Letras são manchas pequenas que não saem de perto do texto."""
-    return propagar(tinta, tinta & ~perto_do_texto)
+    Letras são manchas pequenas que não saem de perto do texto.
+    Só precisa calcular dentro da caixa de 'perto' (+1 px): fora dela toda
+    tinta já é semente, e um caminho que sai de 'perto' sai pela beirada."""
+    H, W = tinta.shape
+    out = tinta.copy()
+    # textos longe uns dos outros (outros balões na mesma janela) são
+    # calculados separados: cada conta fica do tamanho do próprio texto
+    for cy0, cy1, cx0, cx1 in _cortes_xy(perto_do_texto):
+        y0, y1, x0, x1 = max(0, cy0 - 1), min(H, cy1 + 1), max(0, cx0 - 1), min(W, cx1 + 1)
+        t, p = tinta[y0:y1, x0:x1], perto_do_texto[y0:y1, x0:x1]
+        out[y0:y1, x0:x1] = propagar(t, t & ~p)
+    return out
 
 
-def inundar(img, x0, y0, x1, y1, sementes, cor, passaveis, tol=48):
+def _cortes_xy(m: np.ndarray, vao: int = 2) -> list[tuple[int, int, int, int]]:
+    """Caixas (y0, y1, x0, x1) da máscara separadas por faixas vazias de
+    pelo menos 'vao' linhas/colunas (corte XY recursivo). As caixas +1 px
+    não se tocam, então dá para processar cada uma sozinha."""
+    cx = _caixa_mascara(m)
+    if cx is None:
+        return []
+    pilha, saida = [cx], []
+    while pilha:
+        y0, y1, x0, x1 = pilha.pop()
+        sub = m[y0:y1, x0:x1]
+        partiu = False
+        for eixo in (1, 0):                       # linhas vazias, depois colunas
+            cheio = sub.any(axis=eixo)
+            idx = np.flatnonzero(cheio)
+            saltos = np.flatnonzero(np.diff(idx) > vao)
+            if len(saltos) == 0:
+                continue
+            inicios = np.concatenate([[idx[0]], idx[saltos + 1]])
+            fins = np.concatenate([idx[saltos] + 1, [idx[-1] + 1]])
+            for a, b in zip(inicios, fins):
+                if eixo == 1:
+                    pedaco = (y0 + int(a), y0 + int(b), x0, x1)
+                else:
+                    pedaco = (y0, y1, x0 + int(a), x0 + int(b))
+                c2 = _caixa_mascara(m[pedaco[0]:pedaco[1], pedaco[2]:pedaco[3]])
+                if c2 is not None:
+                    pilha.append((pedaco[0] + c2[0], pedaco[0] + c2[1],
+                                  pedaco[2] + c2[2], pedaco[2] + c2[3]))
+            partiu = True
+            break
+        if not partiu:
+            saida.append((y0, y1, x0, x1))
+    return saida
+
+
+VAZOU = "vazou"          # inundar(so_fechada=True): a região chega na beirada
+
+
+def inundar(img, x0, y0, x1, y1, sementes, cor, passaveis, tol=48, dist=None,
+            so_fechada=False):
     """Balde de tinta: a partir das sementes, pinta tudo da cor do fundo
-    (atravessando as letras, mas nunca a borda do balão)."""
-    jan = img[y0:y1, x0:x1].astype(np.int16)
-    ok = np.abs(jan - np.array(cor, np.int16)).max(axis=2) <= tol
+    (atravessando as letras, mas nunca a borda do balão).
+    dist: distância de cor já calculada para esta janela (reaproveitada
+    entre as tolerâncias de detectar_balao).
+    so_fechada: quem chama só quer região fechada; se vazar até a beirada
+    da janela devolve VAZOU sem terminar a conta (bem mais rápido)."""
+    if dist is None:
+        dist = dist_cor(img[y0:y1, x0:x1], cor)
+    ok = dist <= tol
+    passaveis = [l for l in passaveis if l.x2 > x0 and l.x1 < x1 and l.y2 > y0 and l.y1 < y1]
     rect = mascara_retangulos(passaveis, x0, y0, x1, y1)
     if rect.any():
         perto = _perto_dos_textos(passaveis, x0, y0, x1, y1)
@@ -1991,6 +2136,22 @@ def inundar(img, x0, y0, x1, y1, sementes, cor, passaveis, tol=48):
             sem[py, px] = True
     if not (sem & ok).any():
         return None
+    if so_fechada and ok.size > 150_000:
+        # 1º em meia resolução (bloco 2x2 só passa se os 4 pixels passam):
+        # tudo que a versão pequena alcança a grande também alcança. Se a
+        # pequena já vaza até a beirada, a grande também: devolve logo.
+        h2, w2 = ok.shape[0] // 2 * 2, ok.shape[1] // 2 * 2
+        o = ok[:h2, :w2]
+        ok2 = o[0::2, 0::2] & o[1::2, 0::2] & o[0::2, 1::2] & o[1::2, 1::2]
+        s = sem[:h2, :w2]
+        sem2 = (s[0::2, 0::2] | s[1::2, 0::2] | s[0::2, 1::2] | s[1::2, 1::2]) & ok2
+        if sem2.any():
+            r2 = propagar(ok2, sem2)
+            if toca_borda(r2):
+                return VAZOU
+            grande = np.zeros_like(ok)
+            grande[:h2, :w2] = np.repeat(np.repeat(r2, 2, 0), 2, 1)
+            sem = sem | grande            # semente densa: converge em 1-2 voltas
     return propagar(ok, sem)
 
 
@@ -2006,6 +2167,16 @@ def _perto_dos_textos(linhas, x0, y0, x1, y1) -> np.ndarray:
 
 
 def preencher_buracos(reg: np.ndarray) -> np.ndarray:
+    """Região + tudo que ela cerca. Fora da caixa da região não há furo:
+    a conta é feita só dentro dela (bem menor que a janela)."""
+    cx = _caixa_mascara(reg)
+    if cx is None:
+        return reg.copy()
+    y0, y1, x0, x1 = cx
+    if (y1 - y0) * (x1 - x0) < 0.8 * reg.size:
+        out = np.zeros_like(reg)
+        out[y0:y1, x0:x1] = preencher_buracos(reg[y0:y1, x0:x1])
+        return out
     comp = np.pad(~reg, 1, constant_values=True)
     borda = np.zeros_like(comp)
     borda[0, :] = borda[-1, :] = True
@@ -2014,7 +2185,20 @@ def preencher_buracos(reg: np.ndarray) -> np.ndarray:
     return ~fora
 
 
+_CRUZ = None
+
+
 def dilatar(m: np.ndarray, r: int = 1) -> np.ndarray:
+    """Dilatação em cruz (4-vizinhos), r vezes."""
+    global _CRUZ
+    if r <= 0:
+        return m.copy()
+    if cv2 is not None and m.size > 2048:
+        if _CRUZ is None:
+            _CRUZ = cv2.getStructuringElement(cv2.MORPH_CROSS, (3, 3))
+        return cv2.dilate(np.ascontiguousarray(m).view(np.uint8), _CRUZ, iterations=r).view(bool)
+    if ndi is not None and m.size > 2048:
+        return ndi.binary_dilation(m, iterations=r)
     out = m.copy()
     for _ in range(r):
         o = out.copy()
@@ -2028,7 +2212,7 @@ def tinta_do_texto(jan: np.ndarray, cor, retangulos: np.ndarray,
                    limite: np.ndarray, tol: int = 48) -> np.ndarray:
     """Varinha mágica: cada mancha de 'tinta' que encosta num retângulo de
     texto do OCR conta como letra (pega pedaços fora da caixa do OCR)."""
-    tinta = np.abs(jan.astype(np.int16) - np.array(cor, np.int16)).max(axis=2) > tol
+    tinta = dist_cor(jan, cor) > tol
     estr = estrutura(tinta, limite)
     letras = tinta & limite & ~estr
     sementes = letras & retangulos
@@ -2056,20 +2240,52 @@ def detectar_balao(img, linha: Linha, passaveis, cor) -> Regiao | None:
     cx, cy = linha.centro
     # tolerâncias decrescentes: balão branco SEM contorno em fundo quase
     # branco só se separa do fundo com tolerância baixa
+    caixa = (linha.x1, linha.y1, linha.x2, linha.y2)
+    # distância de cor calculada uma vez, na maior janela, e recortada
+    mg = int(min(max(6 * h, 70) * 3.0, 900))
+    G = _janela(caixa, mg, mg, W, H)
+    dist_g = dist_cor(img[G[1]:G[3], G[0]:G[2]], cor)
     for tol in (48, 22, 11):
         for fator in (1.0, 3.0):
             m = int(min(max(6 * h, 70) * fator, 900))
-            x0, y0, x1, y1 = _janela((linha.x1, linha.y1, linha.x2, linha.y2), m, m, W, H)
-            reg = inundar(img, x0, y0, x1, y1, [(cx, cy)], cor, passaveis, tol)
+            x0, y0, x1, y1 = _janela(caixa, m, m, W, H)
+            reg = inundar(img, x0, y0, x1, y1, [(cx, cy)], cor, passaveis, tol,
+                          dist_g[y0 - G[1]:y1 - G[1], x0 - G[0]:x1 - G[0]], so_fechada=True)
             if reg is None:
                 break
-            if not toca_borda(reg):
+            if reg is not VAZOU and not toca_borda(reg):
                 cheio = preencher_buracos(reg)
                 # pequeno demais = pegou só o miolo entre letras: não serve
                 if cheio.sum() < 1.3 * (linha.x2 - linha.x1) * (linha.y2 - linha.y1):
                     break
+                perto = _perto_dos_textos([l for l in passaveis if l.x2 > x0 and l.x1 < x1
+                                           and l.y2 > y0 and l.y1 < y1], x0, y0, x1, y1)
+                if _furos_espalhados(cheio & ~reg & ~perto, cheio):
+                    break                 # vazou p/ a retícula do quadro: tolerância menor
                 return Regiao(x0, y0, cheio, reg, fechada=True)
     return None
+
+
+def _furos_espalhados(furos: np.ndarray, cheio: np.ndarray, c: int = 16) -> bool:
+    """Balão de verdade só tem 'furos' (tinta) nas letras; um quadro de
+    retícula/textura tem pontinhos espalhados por todo lado. Desenho dentro
+    do balão (carinha, coração) fica num canto: não conta."""
+    cx = _caixa_mascara(cheio)
+    if cx is None or furos.sum() < 0.02 * cheio.sum():
+        return False
+    y0, y1, x0, x1 = cx
+    h, w = (y1 - y0) // c, (x1 - x0) // c
+    if h < 4 or w < 4:
+        return False
+    f = furos[y0:y0 + h * c, x0:x0 + w * c].reshape(h, c, w, c).any(axis=(1, 3))
+    dentro = cheio[y0:y0 + h * c, x0:x0 + w * c].reshape(h, c, w, c).all(axis=(1, 3))
+    quadrantes = 0
+    for fy in (slice(0, h // 2), slice(h // 2, h)):
+        for fx in (slice(0, w // 2), slice(w // 2, w)):
+            d = dentro[fy, fx]
+            if d.sum() >= 3 and (f[fy, fx] & d).sum() > 0.3 * d.sum():
+                quadrantes += 1
+    return quadrantes >= 3
 
 
 def _agrupar_proximas(linhas: list[Linha], folga: float = 1.0) -> list[list[Linha]]:
@@ -2223,7 +2439,7 @@ def marcar_tinta(img: np.ndarray, g: Grupo):
     limite = _perto_dos_textos(g.linhas, x0, y0, x0 + ww, y0 + hh)
     jan = img[y0:y0 + hh, x0:x0 + ww]
     tinta = tinta_do_texto(jan, g.cor, rect, limite)
-    tudo = np.abs(jan.astype(np.int16) - np.array(g.cor, np.int16)).max(axis=2) > 48
+    tudo = dist_cor(jan, g.cor) > 48
     estr = estrutura(tudo, limite)
     # letras + serrilhado em volta; a borda do balão nunca é apagada
     g.tinta = dilatar(tinta, 1) & ~estr
@@ -2249,8 +2465,7 @@ def tinta_sobre_arte(jan: np.ndarray, g: Grupo, rect: np.ndarray) -> np.ndarray:
     k = max(2, int(g.corpo * 0.25))
     perto = dilatar(rect, k)
     a = jan.astype(np.int16)
-    cor = np.array(g.cor_texto, np.int16)
-    letra = (np.abs(a - cor).max(axis=2) < 70) & perto
+    letra = (dist_cor(jan, g.cor_texto) < 70) & perto
     # só manchas que encostam na caixa do OCR (não pega desenho da mesma cor)
     letra = propagar(letra, letra & rect, max_iter=60)
     n_rect = int(rect.sum())
@@ -2258,7 +2473,8 @@ def tinta_sobre_arte(jan: np.ndarray, g: Grupo, rect: np.ndarray) -> np.ndarray:
         return None                       # não achou as letras
     # contorno da letra (preto ou branco) colado no preenchimento
     lum = a[..., 0] * 0.299 + a[..., 1] * 0.587 + a[..., 2] * 0.114
-    borda = dilatar(letra, max(2, k // 2)) & perto & ((lum < 60) | (lum > 210))
+    # miolo branco/preto de letra grossa fica a até ~k px do contorno
+    borda = dilatar(letra, max(2, k)) & perto & ((lum < 60) | (lum > 210))
     tinta = dilatar(letra | borda, 1) & perto
     if tinta.sum() > 0.9 * perto.sum():
         return None                       # pegou tudo: não é confiável
@@ -2315,8 +2531,9 @@ def inpaint_simples(jan: np.ndarray, mascara: np.ndarray) -> np.ndarray:
     img = jan.astype(np.float32)
     res = puxar(img, ~mascara)
     for _ in range(3):                # suaviza os blocos
-        viz = (np.roll(res, 1, 0) + np.roll(res, -1, 0) + np.roll(res, 1, 1)
-               + np.roll(res, -1, 1) + res) / 5
+        # borda repetida (np.roll dava a volta e puxava a cor do outro lado)
+        p = np.pad(res, ((1, 1), (1, 1), (0, 0)), mode="edge")
+        viz = (p[:-2, 1:-1] + p[2:, 1:-1] + p[1:-1, :-2] + p[1:-1, 2:] + res) / 5
         res[mascara] = viz[mascara]
     return np.clip(res, 0, 255).astype(np.uint8)
 
@@ -2337,10 +2554,10 @@ def _periodo(faixa: np.ndarray, eixo: int, maximo: int = 40) -> tuple[int, float
     n = perfil.shape[eixo]
     melhor, forca = 0, 0.0
     base = (perfil ** 2).mean() + 1e-6
+    if eixo == 1:
+        perfil = perfil.T                 # sempre ao longo do 1º eixo (fatias, sem cópia)
     for p in range(2, min(maximo, n // 2)):
-        a = np.take(perfil, range(0, n - p), axis=eixo)
-        b = np.take(perfil, range(p, n), axis=eixo)
-        c = float((a * b).mean() / base)
+        c = float(np.einsum("ij,ij->", perfil[:n - p], perfil[p:]) / (perfil[:n - p].size * base))
         if c > forca:
             melhor, forca = p, c
     return melhor, forca
@@ -2478,7 +2695,7 @@ def limpar_grupo(img: np.ndarray, g: Grupo):
         if r.fechada:
             apagar |= zona & r.area
         elif r.fundo is not None:
-            apagar |= zona & r.fundo      # halo do JPEG cai dentro do 'fundo' 
+            apagar |= zona & r.fundo      # halo do JPEG cai dentro do 'fundo'
         jan[apagar] = np.array(g.cor, np.uint8)
     else:
         reconstruir(img, x0, y0, x1, y1, apagar)
@@ -2546,11 +2763,16 @@ class Diagramador:
         self.fonte = fonte
         self._larg: dict = {}
 
+    LIMITE_CACHE = 200_000       # servidor ligado o dia todo: não cresce sem fim
+
     def largura(self, s: int, t: str) -> float:
         k = (s, t)
-        if k not in self._larg:
-            self._larg[k] = self.fonte.get(s).getlength(t.replace(NBSP, " "))
-        return self._larg[k]
+        v = self._larg.get(k)
+        if v is None:
+            if len(self._larg) > self.LIMITE_CACHE:
+                self._larg.clear()
+            v = self._larg[k] = self.fonte.get(s).getlength(t.replace(NBSP, " "))
+        return v
 
     def altura_linha(self, s: int) -> int:
         asc, desc = self.fonte.get(s).getmetrics()
@@ -2596,15 +2818,15 @@ class Diagramador:
 
     def quebrar(self, palavras: list[str], s: int, ws: list[float], hifen: bool):
         linhas, atual, k = [], "", 0
-        fila = list(palavras)
+        fila = palavras[::-1]                   # pilha: tirar do fim é O(1)
         while fila:
             if k >= len(ws):
                 return None
-            p = fila[0]
+            p = fila[-1]
             t = f"{atual} {p}" if atual else p
             if self.largura(s, t) <= ws[k]:
                 atual = t
-                fila.pop(0)
+                fila.pop()
                 continue
             if atual:
                 linhas.append(atual)
@@ -2612,7 +2834,7 @@ class Diagramador:
                 k += 1
                 continue
             if NBSP in p:                       # desfaz a cola antes de hifenizar
-                fila[0:1] = p.split(NBSP)
+                fila[-1:] = p.split(NBSP)[::-1]
                 continue
             if not hifen or len(p) < 4:
                 return None
@@ -2624,7 +2846,7 @@ class Diagramador:
             if not corte:
                 return None
             linhas.append(p[:corte] + "-")
-            fila[0] = p[corte:]
+            fila[-1] = p[corte:]
             k += 1
         if atual:
             linhas.append(atual)
@@ -2633,7 +2855,17 @@ class Diagramador:
     def tentar(self, palavras, s, vaos, cy, padx, pady, hifen):
         lh = self.altura_linha(s)
         H = len(vaos[0])
-        for n in range(1, max(1, H // lh) + 1):
+        # nº mínimo de linhas: o texto inteiro não cabe em menos que isso
+        # nem na linha mais larga da área (pula tentativas impossíveis)
+        ok, esq, dir_ = vaos
+        n_min = 1
+        if ok.any():
+            wmax = float((dir_[ok] - esq[ok] + 1).max()) - 2 * padx
+            esp = self.largura(s, " ")
+            total = self.largura(s, " ".join(palavras))
+            if wmax > 4:
+                n_min = max(1, int((total + esp) / (wmax + esp)))
+        for n in range(n_min, max(1, H // lh) + 1):
             larg = self.larguras(vaos, cy - n * lh / 2, n, lh, padx, pady)
             if larg is None:
                 if n * lh > H:
@@ -2696,12 +2928,14 @@ class Diagramador:
         if not soltas:
             return Plano(smin, [], [])
         coladas = colar_curtas(soltas)
+        # sem palavra curta para colar as duas listas são iguais: uma conta só
+        variantes = ((coladas, 1.0),) if coladas == soltas else ((coladas, 1.0), (soltas, 0.9))
         melhor, melhor_nota = None, -1.0
         for (cx, cy) in centros:
             vaos = self.vaos(reg.area, cx - reg.x0)
             for padx, hifen in ((pad, False), (pad, True), (pad * 0.3, True)):
                 achou = False
-                for palavras, bonus in ((coladas, 1.0), (soltas, 0.9)):
+                for palavras, bonus in variantes:
                     r = self._melhor_tamanho(palavras, vaos, cy - reg.y0, smin, smax, padx, hifen)
                     if r is None:
                         continue
@@ -2715,6 +2949,8 @@ class Diagramador:
                                        [(reg.x0 + xc, reg.y0 + yc) for _, xc, yc in larg])
                 if achou:
                     break
+            if melhor_nota >= smax:
+                break             # nota máxima possível: os outros centros não ganham
         if melhor is not None:
             return melhor
         # nada coube: tamanho mínimo num bloco de proporção ~1.6:1 e um balão
@@ -2780,14 +3016,13 @@ def cores_do_grupo(g: Grupo) -> tuple[tuple, tuple]:
     fundo_escuro = _lum(g.cor) < 120
     padrao = (255, 255, 255) if fundo_escuro else (20, 20, 20)
     txt = g.cor_texto or padrao
-    if g.tipo != "arte" and abs(_lum(txt) - _lum(g.cor)) < 90:
+    if abs(_lum(txt) - _lum(g.cor)) < 90:
         txt = padrao                      # cor original sem contraste: ignora
-    if g.tipo != "arte":
-        # texto preto "puro" fica mais limpo que cinza-escuro de JPEG
-        if _lum(txt) < 60 and max(txt) - min(txt) < 30:
-            txt = (20, 20, 20)
-        elif _lum(txt) > 200 and max(txt) - min(txt) < 30:
-            txt = (255, 255, 255)
+    # texto preto "puro" fica mais limpo que cinza-escuro de JPEG
+    if _lum(txt) < 60 and max(txt) - min(txt) < 30:
+        txt = (20, 20, 20)
+    elif _lum(txt) > 200 and max(txt) - min(txt) < 30:
+        txt = (255, 255, 255)
     borda = (10, 10, 10) if _lum(txt) > 128 else (255, 255, 255)
     return txt, borda
 
@@ -2837,6 +3072,7 @@ class Motor:
         self.estilo = estilo
         sfx = sfx or os.environ.get("TRADUTOR_SFX", "auto")
         self.sfx = sfx if sfx in ("auto", "traduzir", "manter") else "auto"
+        self.sfx_padrao = self.sfx            # --sfx / TRADUTOR_SFX
         self.leitor = criar_leitor(origem, ocr, chave)
         self.tradutor = Tradutor(origem, destino)
         caminho = achar_fonte(fonte)
@@ -2848,26 +3084,35 @@ class Motor:
         self.diag = Diagramador(self.fonte)
         self.cache_ocr = CacheOCR()
 
-    def preler(self, imagens: list[Image.Image]):
+    def preler(self, imagens: list[Image.Image]) -> list[Image.Image | None]:
         """Lê várias páginas de uma vez (OCR.space: junta tudo em poucos
-        pedidos) e guarda no cache; o processamento depois só usa o cache."""
-        if not hasattr(self.leitor, "ler_paginas") or len(imagens) < 2:
-            return
+        pedidos) e guarda no cache; o processamento depois só usa o cache.
+        Devolve as imagens já preparadas (None = inválida), com a chave do
+        cache anotada: processar() reaproveita e não decodifica/calcula de novo.
+        Leitor local (EasyOCR) não ganha nada lendo em bloco e atrasaria a
+        1ª página: aí não faz nada."""
+        if not getattr(self.leitor, "junta_paginas", False) or len(imagens) < 2:
+            return list(imagens)
+        prontas: list[Image.Image | None] = []
         arrays, chaves = [], []
         for im in imagens:
             try:
                 im = preparar_imagem(im)
             except Exception:
+                prontas.append(None)
                 continue
+            prontas.append(im)
             if im.height > self.SEGMENTO * 4 // 3:
                 continue                      # gigante: vai em pedaços depois
             a = np.array(im)
             k = self.cache_ocr.chave(a, self.origem, self.leitor.nome)
+            im._tm_chave = k
             if self.cache_ocr.get(k) is None:
                 arrays.append(a)
                 chaves.append(k)
+            del a
         if len(arrays) < 2:
-            return
+            return prontas
         antes = getattr(self.leitor, "pedidos", 0)
         resultados = self.leitor.ler_paginas(arrays)
         for k, (linhas, ok) in zip(chaves, resultados):
@@ -2876,9 +3121,10 @@ class Motor:
         gastos = getattr(self.leitor, "pedidos", 0) - antes
         if gastos:
             log(f"   OCR: {len(arrays)} páginas lidas com {gastos} pedido(s)")
+        return prontas
 
-    def ler(self, img: np.ndarray) -> tuple[list[Linha], bool]:
-        k = self.cache_ocr.chave(img, self.origem, self.leitor.nome)
+    def ler(self, img: np.ndarray, k: str | None = None) -> tuple[list[Linha], bool]:
+        k = k or self.cache_ocr.chave(img, self.origem, self.leitor.nome)
         linhas = self.cache_ocr.get(k)
         if linhas is not None:
             return linhas, True
@@ -2927,8 +3173,8 @@ class Motor:
     def _processar(self, img_pil: Image.Image) -> Resultado:
         img = np.array(img_pil)
         H, W = img.shape[:2]
-        linhas, ocr_ok = self.ler(img)
-        linhas = filtrar_ruido(linhas, self.origem, W)
+        linhas, ocr_ok = self.ler(img, getattr(img_pil, "_tm_chave", None))
+        linhas = filtrar_ruido(linhas, self.origem, W, H)
         if not linhas:
             return Resultado(img_pil, "sem_texto" if ocr_ok else "falha_ocr")
 
@@ -2949,9 +3195,16 @@ class Motor:
         prontas: dict[int, str] = {}
         falas, frases_arte = [], []
         for g in grupos:
+            sfx = traduzir_sfx(g.original, self.origem, destino)
+            if sfx is not None and g.tipo == "liso" and len(g.linhas) <= 2:
+                # onomatopeia fora de balão sobre retícula clara/fundo quase liso
+                # é texto no desenho: apaga só as letras (com contorno) e
+                # reconstrói o fundo, em vez de pintar chapado
+                g.tipo = "arte"
+                g.regiao = regiao_aberta(img, g)
+                marcar_tinta(img, g)
             if g.tipo == "arte" and self.sfx == "manter":
                 continue                      # nunca mexe em texto sobre a arte
-            sfx = traduzir_sfx(g.original, self.origem, destino)
             if sfx is not None and (g.tipo == "arte" or len(g.linhas) == 1):
                 prontas[id(g)] = sfx
             elif g.tipo == "arte":
@@ -3070,6 +3323,14 @@ class Motor:
 # ==========================================================================
 
 def preparar_imagem(img: Image.Image) -> Image.Image:
+    """RGB, sem transparência e na orientação certa. Se já estiver assim,
+    devolve a própria imagem (sem cópia)."""
+    try:
+        girada = img.getexif().get(0x0112, 1) not in (0, 1)
+    except Exception:
+        girada = False
+    if img.mode == "RGB" and not girada and not getattr(img, "is_animated", False):
+        return img
     try:
         img = ImageOps.exif_transpose(img)       # fotos de celular giradas
     except Exception:
@@ -3109,8 +3370,45 @@ def salvar_pagina(img: Image.Image, pasta: Path, k: str, qualidade: int = 90) ->
     return nomes
 
 
+LIMITE_PRONTAS = 60_000_000    # pixels de páginas já abertas guardados entre pré-leitura e processamento
+
+
+def guardar_prontas(chaves: list, imagens: list) -> dict:
+    """Páginas que a pré-leitura já abriu e preparou: o processamento usa
+    direto (não decodifica nem calcula o hash de novo). Até LIMITE_PRONTAS
+    pixels, para não estourar a memória do celular com webtoon."""
+    saida, total = {}, 0
+    for k, im in zip(chaves, imagens):
+        if im is None:
+            continue
+        total += im.width * im.height
+        if total > LIMITE_PRONTAS:
+            break
+        saida[k] = im
+    return saida
+
+
 def ordem_natural(nome: str):
     return [int(p) if p.isdigit() else p.lower() for p in re.split(r"(\d+)", nome)]
+
+
+def chave_arquivo_pagina(nome: str):
+    """'001.jpg' < '001-2.jpg' < '001-10.jpg' < '002.jpg' (partes de uma
+    página gigante logo depois dela, na ordem certa)."""
+    m = re.fullmatch(r"(\d+)(?:-(\d+))?\.\w+", nome)
+    if not m:
+        return (float("inf"), 0, nome)
+    return (int(m.group(1)), int(m.group(2) or 1), nome)
+
+
+def imagem_valida(dados: bytes) -> bool:
+    """Só lê o cabeçalho (rápido): serve para aceitar o envio sem
+    decodificar cada página inteira no celular."""
+    try:
+        with Image.open(io.BytesIO(dados)) as img:
+            return img.width >= 50 and img.height >= 50
+    except Exception:
+        return False
 
 
 def abrir_imagem(dados: bytes) -> Image.Image | None:
@@ -3162,18 +3460,27 @@ def cmd_traduzir(args):
     motor = Motor(args.de, args.para, args.fonte, args.ocr, args.chave, args.estilo,
                   getattr(args, "sfx", None))
     falhas = 0
+    prontas: dict[int, Image.Image] = {}
+    em_bloco = getattr(motor.leitor, "junta_paginas", False)
     for i, (nome, dados) in enumerate(paginas, 1):
-        if (i - 1) % 8 == 0:              # lê 8 páginas por vez: menos pedidos
-            bloco = [abrir_imagem(d) for _, d in paginas[i - 1:i + 7]]
+        if em_bloco and (i - 1) % 8 == 0:   # nuvem: 8 páginas por vez = menos pedidos
+            idx = list(range(i, min(i + 8, len(paginas) + 1)))
+            bloco = [abrir_imagem(paginas[j - 1][1]) for j in idx]
             try:
-                motor.preler([b for b in bloco if b is not None])
+                lidas = motor.preler([b for b in bloco if b is not None])
+                validos = [j for j, b in zip(idx, bloco) if b is not None]
+                prontas = guardar_prontas(validos, lidas)
             except Exception as e:
                 log(f"[!] Pré-leitura falhou ({e!r}); lendo página por página.")
+                prontas = {}
             del bloco
         log(f"[{i}/{len(paginas)}] {nome}")
-        img = abrir_imagem(dados)
+        img = prontas.pop(i, None)
+        if img is None:
+            img = abrir_imagem(dados)
         if img is None:
             log("   imagem inválida, pulando")
+            falhas += 1
             continue
         try:
             res = motor.processar(img)
@@ -3188,10 +3495,11 @@ def cmd_traduzir(args):
         except OSError as e:
             log(f"   [!] não consegui salvar ({e}); espaço no aparelho?")
             falhas += 1
+    _gravar_cache_traducao()
     if args.cbz:
         cbz = saida.with_suffix(".cbz")
         with zipfile.ZipFile(cbz, "w") as z:
-            for p in sorted(saida.glob("*.jpg"), key=lambda p: ordem_natural(p.name.replace("-", "."))):
+            for p in sorted(saida.glob("*.jpg"), key=lambda p: chave_arquivo_pagina(p.name)):
                 z.write(p, p.name)
         log(f"CBZ gerado: {cbz}")
     log(f"Pronto! {len(paginas) - falhas}/{len(paginas)} páginas ok em: {saida.resolve()}")
@@ -3209,24 +3517,23 @@ button{background:#e94560;border:0;font-weight:700;margin-top:18px}
 .st{color:#aaa;font-size:.85rem}.ok{color:#6c6}.er{color:#f77}.pr{color:#fc6}"""
 
 PAGINA_INICIAL = """<!doctype html><html lang="pt-br"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">{refresh}
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Tradutor de Mangá</title><style>{css}</style></head><body>
 <h1>📖 Tradutor de Mangá / Manhwa / Manhua</h1>
 <form id="f" method="post" action="/traduzir" enctype="multipart/form-data">
 <label>Idioma original</label><select name="de">{opcoes}</select>
-<label>Traduzir para</label><select name="para">
-<option value="pt">Português</option><option value="en">Inglês</option><option value="es">Espanhol</option></select>
-<label>Estilo das letras</label><select name="estilo">
-<option value="auto">Automático (igual ao original)</option>
-<option value="maiusculas">TUDO MAIÚSCULO (estilo scan)</option>
-<option value="normal">Normal</option></select>
+<label>Traduzir para</label><select name="para">{opcoes_para}</select>
+<label>Estilo das letras</label><select name="estilo">{opcoes_estilo}</select>
+<label>Onomatopeias e texto no desenho</label><select name="sfx">{opcoes_sfx}</select>
 <label>Páginas (várias imagens, .zip ou .cbz)</label>
 <input type="file" name="arquivos" multiple accept="image/*,.zip,.cbz">
 {campo_chave}<label>Nome do capítulo</label><input name="nome" placeholder="ex.: Solo Leveling 12">
 <button>Traduzir</button></form><p id="st" class="pr"></p>
 <h2 style="font-size:1.1rem;margin-top:26px">Capítulos</h2>{capitulos}
-<script>document.getElementById('f').onsubmit=()=>{{document.getElementById('st').textContent=
-'⏳ Enviando as páginas...'}}</script></body></html>"""
+<script>let enviando=false;const f=document.getElementById('f');
+f.onsubmit=()=>{{enviando=true;document.getElementById('st').textContent='⏳ Enviando as páginas...'}};
+let mexeu=false;f.addEventListener('input',()=>{{mexeu=true}});f.addEventListener('change',()=>{{mexeu=true}});
+if({atualizar})setInterval(()=>{{if(!enviando&&!mexeu)location.reload()}},6000);</script></body></html>"""
 
 PAGINA_LEITOR = """<!doctype html><html lang="pt-br"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -3277,6 +3584,12 @@ async function atualizar(){{
 }}
 setTimeout(atualizar, 3000);
 </script></body></html>"""
+
+DESTINOS = {"pt": "Português", "en": "Inglês", "es": "Espanhol"}
+ESTILOS = {"auto": "Automático (igual ao original)", "maiusculas": "TUDO MAIÚSCULO (estilo scan)",
+           "normal": "Normal"}
+MODOS_SFX = {"auto": "Automático (dicionário; o desconhecido fica original)",
+             "traduzir": "Traduzir tudo", "manter": "Nunca mexer no desenho"}
 
 ROTULOS = {"ok": "✓", "sem_texto": "✓ (sem texto)", "falha_ocr": "⚠ falha na leitura",
            "falha_traducao": "⚠ falha na tradução", "pendente": "…"}
@@ -3353,13 +3666,15 @@ class Trabalhador(threading.Thread):
         self.cancelar.discard(nome)
         self.fila.put(nome)
 
-    def motor(self, de, para, estilo):
+    def motor(self, de, para, estilo, sfx=None):
         k = (de, para)
         if k not in self.motores:
             self.motores[k] = Motor(de, para, self.args.fonte, self.args.ocr,
                                     self.args.chave, sfx=getattr(self.args, "sfx", None))
         m = self.motores[k]
         m.estilo = estilo
+        # escolha do capítulo; capítulo antigo (sem a opção) usa --sfx/TRADUTOR_SFX
+        m.sfx = sfx if sfx in MODOS_SFX else getattr(m, "sfx_padrao", "auto")
         if hasattr(m.leitor, "esgotado"):
             m.leitor.esgotado = False
         return m
@@ -3390,39 +3705,46 @@ class Trabalhador(threading.Thread):
             return
         est["status"] = "processando"
         self.bib.salvar_estado(nome, est)
-        m = self.motor(est.get("de", "ko"), est.get("para", "pt"), est.get("estilo", "auto"))
+        m = self.motor(est.get("de", "ko"), est.get("para", "pt"), est.get("estilo", "auto"),
+                       est.get("sfx"))
         chaves = sorted(est["paginas"])
         pendentes = [k for k in chaves if est["paginas"][k] not in ("ok", "sem_texto")]
         prelidas: set[str] = set()
+        prontas: dict[str, Image.Image] = {}
+        em_bloco = getattr(m.leitor, "junta_paginas", False)
         for i, k in enumerate(chaves, 1):
             if nome in self.cancelar or not pasta.is_dir():
                 self.cancelar.discard(nome)
                 return                                  # capítulo apagado
             if est["paginas"][k] in ("ok", "sem_texto"):
                 continue
-            if k not in prelidas:
-                # lê as próximas páginas juntas: bem menos pedidos de OCR
+            if em_bloco and k not in prelidas:
+                # nuvem: lê as próximas páginas juntas (bem menos pedidos de OCR)
                 bloco = pendentes[pendentes.index(k):pendentes.index(k) + self.BLOCO]
                 prelidas.update(bloco)
-                imgs = []
+                validos, imgs = [], []
                 for kb in bloco:
                     try:
                         im = abrir_imagem((pasta / "orig" / f"{kb}.img").read_bytes())
                     except OSError:
                         im = None
                     if im is not None:
+                        validos.append(kb)
                         imgs.append(im)
                 try:
-                    m.preler(imgs)
+                    prontas = guardar_prontas(validos, m.preler(imgs))
                 except Exception as e:
                     log(f"[!] Pré-leitura falhou ({e!r}); lendo página por página.")
+                    prontas = {}
                 del imgs
             self.atual = (nome, i, len(chaves))
             log(f"[{nome}] página {i}/{len(chaves)}")
-            try:
-                img = abrir_imagem((pasta / "orig" / f"{k}.img").read_bytes())
-            except OSError:
-                return                                  # apagado no meio
+            img = prontas.pop(k, None)
+            if img is None:
+                try:
+                    img = abrir_imagem((pasta / "orig" / f"{k}.img").read_bytes())
+                except OSError:
+                    return                              # apagado no meio
             if img is None:
                 est["paginas"][k] = "falha_ocr"
             else:
@@ -3441,6 +3763,7 @@ class Trabalhador(threading.Thread):
             if pasta.is_dir():
                 self.bib.salvar_estado(nome, est)
         est["status"] = "pronto"
+        _gravar_cache_traducao()
         if pasta.is_dir():
             self.bib.salvar_estado(nome, est)
 
@@ -3585,15 +3908,21 @@ def cmd_web(args):
         principal = pasta / f"{k}.jpg"
         if not principal.exists():
             return [], 0
-        partes = [principal] + sorted(pasta.glob(f"{k}-*.jpg"), key=lambda p: ordem_natural(p.name))
+        partes = [principal] + sorted(pasta.glob(f"{k}-*.jpg"), key=lambda p: chave_arquivo_pagina(p.name))
         v = int(principal.stat().st_mtime * 1000)
         return [f"/img/{quote(nome)}/{p.name}?v={v}" for p in partes], v
 
+    def opcoes_html(itens, escolhido):
+        return "".join(f'<option value="{k}"{" selected" if k == escolhido else ""}>{v}</option>'
+                       for k, v in itens)
+
     @app.get("/")
     def inicio():
-        opcoes = "".join(f'<option value="{k}">{v}</option>' for k, v in NOMES_IDIOMAS.items())
         itens, trabalhando = [], False
-        for nome in bib.nomes():
+        nomes = bib.nomes()
+        ultimo = bib.estado(nomes[0]) if nomes else {}   # repete a última escolha
+        opcoes = opcoes_html(NOMES_IDIOMAS.items(), ultimo.get("de", "ko"))
+        for nome in nomes:
             est = bib.estado(nome)
             feitas, falhas, total, ativo = resumo(est)
             if ativo:
@@ -3613,8 +3942,11 @@ def cmd_web(args):
                  '<input name="chave" placeholder="cole sua chave aqui">') if precisa_chave else ""
         return PAGINA_INICIAL.format(
             css=CSS, opcoes=opcoes, campo_chave=campo,
+            opcoes_para=opcoes_html(DESTINOS.items(), ultimo.get("para", "pt")),
+            opcoes_estilo=opcoes_html(ESTILOS.items(), ultimo.get("estilo", "auto")),
+            opcoes_sfx=opcoes_html(MODOS_SFX.items(), ultimo.get("sfx", "auto")),
             capitulos="".join(itens) or "<p class='st'>Nenhum ainda.</p>",
-            refresh='<meta http-equiv="refresh" content="6">' if trabalhando else "")
+            atualizar="true" if trabalhando else "false")
 
     @app.post("/traduzir")
     def traduzir():
@@ -3632,7 +3964,7 @@ def cmd_web(args):
             nomef = f.filename or ""
             if Path(nomef).suffix.lower() in {".zip", ".cbz"}:
                 de_zip += ler_zip(dados)          # já vem na ordem do zip
-            elif abrir_imagem(dados) is not None:
+            elif imagem_valida(dados):
                 soltas.append((nomef, dados))
         soltas.sort(key=lambda p: ordem_natural(p[0]))
         paginas = soltas + de_zip
@@ -3640,9 +3972,11 @@ def cmd_web(args):
             return redirect("/")
         para = request.form.get("para", "pt")
         estilo = request.form.get("estilo", "auto")
+        sfx = request.form.get("sfx", "auto")
         nome = bib.novo(request.form.get("nome") or f"Capítulo {len(bib.nomes()) + 1}",
-                        paginas, {"de": de, "para": para if re.fullmatch(r"[a-zA-Z-]{2,7}", para) else "pt",
-                                  "estilo": estilo if estilo in ("auto", "maiusculas", "normal") else "auto"})
+                        paginas, {"de": de, "para": para if para in DESTINOS else "pt",
+                                  "estilo": estilo if estilo in ESTILOS else "auto",
+                                  "sfx": sfx if sfx in MODOS_SFX else "auto"})
         trab.enfileirar(nome)
         return redirect(f"/ler/{quote(nome)}")
 
@@ -3733,7 +4067,7 @@ def cmd_web(args):
                 pass
         destino = pasta / f"_capitulo-{int(time.time() * 1000)}.cbz"
         with zipfile.ZipFile(destino, "w", zipfile.ZIP_STORED) as z:
-            for arq in sorted(pasta.glob("*.jpg"), key=lambda p: ordem_natural(p.name.replace("-", "."))):
+            for arq in sorted(pasta.glob("*.jpg"), key=lambda p: chave_arquivo_pagina(p.name)):
                 z.write(arq, arq.name)
         return send_file(destino, as_attachment=True, download_name=f"{nome}.cbz")
 
@@ -3853,10 +4187,10 @@ def cmd_preparar(args):
             "    e rode de novo:  python tradutor_manga.py preparar")
         return
     faltando = [d for d in DEPENDENCIAS if not _tem_modulo(d[0])]
-    if not faltando:
+    termux = plataforma() == "termux"
+    if not faltando and not (termux and not (_tem_modulo("cv2") or _tem_modulo("scipy"))):
         log("✓ Já está tudo instalado.")
         return
-    termux = plataforma() == "termux"
     ish = plataforma() == "ish"
     if plataforma() == "ashell":
         log("[i] iOS (a-Shell): numpy e Pillow já vêm no app; instalando o resto pelo pip.")
@@ -3883,6 +4217,10 @@ def cmd_preparar(args):
                     "libpng", "freetype", "zlib", "libandroid-execinfo"])
             compilar_preparado = True
         _rodar(pip + [pacote_pip])
+    if termux and not (_tem_modulo("cv2") or _tem_modulo("scipy")):
+        # opcional, mas deixa a parte de imagem ~2-4x mais rápida no celular
+        log("\n==> acelerador de imagem (opcional): python-scipy")
+        _rodar(["pkg", "install", "-y", "python-scipy"])
     ainda = [d[2] for d in DEPENDENCIAS if not _tem_modulo(d[0])]
     if ainda:
         log("\n[!] Não consegui instalar: " + ", ".join(ainda) +
