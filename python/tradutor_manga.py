@@ -3392,6 +3392,49 @@ def ordem_natural(nome: str):
     return [int(p) if p.isdigit() else p.lower() for p in re.split(r"(\d+)", nome)]
 
 
+ORDENS_PAGINAS = {"auto": "Automática", "nome": "Nome do arquivo", "data": "Hora do download",
+                  "selecao": "Ordem em que escolhi"}
+_NOME_ALEATORIO = re.compile(r"[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}|[0-9a-f]{16,}|^[0-9a-z_-]{20,}$", re.I)
+
+
+def nomes_tem_ordem(nomes: list[str]) -> bool:
+    """O nome diz a ordem? Todos com número de página, números diferentes e
+    sem cara de nome aleatório (UUID/hash de site, que embaralha as páginas)."""
+    if len(nomes) < 2:
+        return True
+    numeros = set()
+    for n in nomes:
+        b = Path(n).stem
+        if _NOME_ALEATORIO.search(b):
+            return False
+        achados = re.findall(r"\d+", b)
+        if not achados:
+            return False
+        numeros.add(achados[-1].lstrip("0") or "0")
+    return len(numeros) == len(nomes)
+
+
+def ordenar_paginas(arqs: list[dict], modo: str = "auto") -> tuple[list[dict], str]:
+    """arqs: {"nome", "data" (ms ou None), "selecao"}. auto: nome se ele tem
+    ordem; senão hora do download (se todas diferentes); senão a seleção."""
+    usado = modo
+    if modo == "auto":
+        datas = [a.get("data") for a in arqs]
+        if nomes_tem_ordem([a["nome"] for a in arqs]):
+            usado = "nome"
+        elif None not in datas and len(set(datas)) == len(datas):
+            usado = "data"
+        else:
+            usado = "selecao"
+    if usado == "nome":
+        chave = lambda a: (ordem_natural(a["nome"]), a["selecao"])
+    elif usado == "data":
+        chave = lambda a: (a.get("data") if a.get("data") is not None else float("inf"), a["selecao"])
+    else:
+        usado, chave = "selecao", lambda a: a["selecao"]
+    return sorted(arqs, key=chave), usado
+
+
 def chave_arquivo_pagina(nome: str):
     """'001.jpg' < '001-2.jpg' < '001-10.jpg' < '002.jpg' (partes de uma
     página gigante logo depois dela, na ordem certa)."""
@@ -3426,10 +3469,11 @@ def ler_zip(dados: bytes) -> list[tuple[str, bytes]]:
     saida = []
     try:
         with zipfile.ZipFile(io.BytesIO(dados)) as z:
-            nomes = sorted((n for n in z.namelist()
-                            if Path(n).suffix.lower() in EXTENSOES_IMG
-                            and "__MACOSX" not in n and not Path(n).name.startswith(".")),
-                           key=ordem_natural)
+            nomes = [n for n in z.namelist()
+                     if Path(n).suffix.lower() in EXTENSOES_IMG
+                     and "__MACOSX" not in n and not Path(n).name.startswith(".")]
+            if nomes_tem_ordem(nomes):      # nome aleatório: fica a ordem do próprio arquivo
+                nomes.sort(key=ordem_natural)
             for n in nomes:
                 saida.append((Path(n).name, z.read(n)))
     except zipfile.BadZipFile:
@@ -3526,7 +3570,9 @@ PAGINA_INICIAL = """<!doctype html><html lang="pt-br"><head><meta charset="utf-8
 <label>Estilo das letras</label><select name="estilo">{opcoes_estilo}</select>
 <label>Onomatopeias e texto no desenho</label><select name="sfx">{opcoes_sfx}</select>
 <label>Páginas (várias imagens, .zip ou .cbz)</label>
-<input type="file" name="arquivos" multiple accept="image/*,.zip,.cbz">
+<input type="file" id="arqs" name="arquivos" multiple accept="image/*,.zip,.cbz">
+<label>Ordem das páginas (imagens soltas)</label><select name="ordem_paginas">{opcoes_ordem_paginas}</select>
+<input type="hidden" name="arquivos_info" id="arqinfo">
 {campo_chave}<label>Nome do capítulo</label><input name="nome" placeholder="ex.: Solo Leveling 12">
 <button>Traduzir</button></form><p id="st" class="pr"></p>
 <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:26px">
@@ -3534,7 +3580,10 @@ PAGINA_INICIAL = """<!doctype html><html lang="pt-br"><head><meta charset="utf-8
 <form method="get" action="/" style="margin:0;flex:0 0 55%"><select name="ordem" aria-label="Ordenar capítulos"
 onchange="this.form.submit()" style="padding:8px">{opcoes_ordem}</select></form></div>{capitulos}
 <script>let enviando=false;const f=document.getElementById('f');
-f.onsubmit=()=>{{enviando=true;document.getElementById('st').textContent='⏳ Enviando as páginas...'}};
+f.onsubmit=()=>{{enviando=true;
+const fs=[...document.getElementById('arqs').files];
+document.getElementById('arqinfo').value=JSON.stringify(fs.map((x,i)=>({{n:x.name,d:x.lastModified||null,i}})));
+document.getElementById('st').textContent='⏳ Enviando as páginas...'}};
 let mexeu=false;f.addEventListener('input',()=>{{mexeu=true}});f.addEventListener('change',()=>{{mexeu=true}});
 if({atualizar})setInterval(()=>{{if(!enviando&&!mexeu)location.reload()}},6000);</script></body></html>"""
 
@@ -4009,6 +4058,7 @@ def cmd_web(args):
             opcoes_estilo=opcoes_html(ESTILOS.items(), ultimo.get("estilo", "auto")),
             opcoes_sfx=opcoes_html(MODOS_SFX.items(), ultimo.get("sfx", "auto")),
             opcoes_ordem=opcoes_html(ORDENS.items(), modo),
+            opcoes_ordem_paginas=opcoes_html(ORDENS_PAGINAS.items(), "auto"),
             capitulos="".join(itens) or "<p class='st'>Nenhum ainda.</p>",
             atualizar="true" if trabalhando else "false")
 
@@ -4021,17 +4071,27 @@ def cmd_web(args):
         de = request.form.get("de", "ko")
         if de not in IDIOMAS:
             abort(400)
-        soltas: list[tuple[str, bytes]] = []
+        # hora do download e ordem de escolha de cada arquivo (o navegador só
+        # manda o nome; a página lê File.lastModified e envia junto)
+        try:
+            info = json.loads(request.form.get("arquivos_info") or "[]")
+            datas = {int(x["i"]): x.get("d") for x in info if isinstance(x, dict)}
+        except (ValueError, TypeError, KeyError):
+            datas = {}
+        soltas: list[dict] = []
         de_zip: list[tuple[str, bytes]] = []
-        for f in request.files.getlist("arquivos"):
+        for i, f in enumerate(request.files.getlist("arquivos")):
             dados = f.read()
             nomef = f.filename or ""
             if Path(nomef).suffix.lower() in {".zip", ".cbz"}:
-                de_zip += ler_zip(dados)          # já vem na ordem do zip
+                de_zip += ler_zip(dados)
             elif imagem_valida(dados):
-                soltas.append((nomef, dados))
-        soltas.sort(key=lambda p: ordem_natural(p[0]))
-        paginas = soltas + de_zip
+                d = datas.get(i)
+                soltas.append({"nome": nomef, "data": int(d) if isinstance(d, (int, float)) else None,
+                               "selecao": i, "dados": dados})
+        modo_pag = request.form.get("ordem_paginas", "auto")
+        soltas, usado = ordenar_paginas(soltas, modo_pag if modo_pag in ORDENS_PAGINAS else "auto")
+        paginas = [(a["nome"], a["dados"]) for a in soltas] + de_zip
         # nome do arquivo enviado (o .cbz, ou a 1ª imagem): critério "Nome do arquivo"
         enviados = sorted((f.filename for f in request.files.getlist("arquivos") if f.filename),
                           key=ordem_natural)
@@ -4044,7 +4104,8 @@ def cmd_web(args):
                         paginas, {"de": de, "para": para if para in DESTINOS else "pt",
                                   "estilo": estilo if estilo in ESTILOS else "auto",
                                   "sfx": sfx if sfx in MODOS_SFX else "auto",
-                                  "origem": enviados[0] if enviados else ""})
+                                  "origem": enviados[0] if enviados else "",
+                                  "ordem_paginas": usado if soltas else "arquivo"})
         trab.enfileirar(nome)
         return redirect(f"/ler/{quote(nome)}")
 
