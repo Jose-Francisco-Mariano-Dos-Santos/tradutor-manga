@@ -1,11 +1,14 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'dados/preferencias.dart';
+import 'servicos/bloqueio.dart';
 import 'servicos/processador.dart';
+import 'ui/bloqueio.dart';
 import 'ui/inicio.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await processador.iniciar();
+  await Future.wait([processador.iniciar(), bloqueio.iniciar(CofreSeguro())]);
   runApp(const App());
 }
 
@@ -26,6 +29,8 @@ class App extends StatelessWidget {
       ),
       theme: ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: destaque), useMaterial3: true),
       home: const Inicio(),
+      // senha: a tela de bloqueio fica por cima de todas as telas
+      builder: (context, child) => Porteiro(child: child!),
     );
   }
 }

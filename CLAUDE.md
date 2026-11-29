@@ -94,9 +94,13 @@ tradutor-manga/
     │   │   │   ├── deepl.dart     MotorDeepl (lote + context, :fx = grátis, uso do mês)
     │   │   │   ├── microsoft.dart MotorMicrosoft (Azure v3, região)
     │   │   │   └── libretranslate.dart MotorLibre (servidor configurável)
+    │   │   ├── bloqueio.dart    Bloqueio (ciclo de vida: pede a senha ao voltar após N min; semBloquear p/ seletor e
+    │   │   │                    compartilhar), Biometria (local_auth), FLAG_SECURE pelo canal tradutor/janela
     │   │   ├── render.dart      desenha o texto na GPU (PictureRecorder) em camadas pequenas
     │   │   └── arquivos.dart    escolherArquivos (Android: canal nativo com hora do download), limparCopias
     │   ├── dados/
+    │   │   ├── seguranca.dart   Seguranca: senha só como hash PBKDF2-SHA256 com sal no Cofre, espera crescente após
+    │   │   │                    5 erros (gravada), minutos/biometria/ocultar; pbkdf2, iguais
     │   │   ├── perfil.dart      Perfil (perfil.json + foto), Eventos (eventos.jsonl só de acréscimo: lido, traduzido,
     │   │   │                    favoritado, compartilhado), resumo por faixa (faixasPerfil: 1/7/30/365 dias, tudo)
     │   │   ├── pdf.dart         imagensDoPdf (Dart puro, sem PDFium): árvore de páginas, streams de objetos, maior
@@ -121,14 +125,18 @@ tradutor-manga/
     │       │   └── lixeira.dart   Lixeira (restaurar, apagar de vez, esvaziar)
     │       ├── leitor.dart      páginas em tiles, alerta, faixa de falha, anterior/próximo da mesma pasta, menu
     │       │                    (refazer, ordem das páginas, idioma original, .cbz, apagar = lixeira)
+    │       ├── bloqueio.dart    Porteiro (MaterialApp.builder, Overlay próprio) + TelaBloqueio
     │       ├── perfil.dart      TelaPerfil: foto (GIF/WebP animado, círculo), nome, descrição, números por faixa
-    │       └── config.dart      idiomas baixados (ML Kit), seção Tradutor (ligar/ordem/chave/testar), limpar cache, desempenho
+    │       └── config.dart      idiomas baixados (ML Kit), seção Tradutor (ligar/ordem/chave/testar), Senha do app
+    │                            (criar/trocar/tirar, minutos, digital, esconder nos recentes), limpar cache, desempenho
     ├── android/
     │   ├── app/build.gradle.kts  minSdk 24, ML Kit (coreano/japonês/chinês), R8, profile = app de teste
     │   │                         (…tradutor_manga.teste), arquiteturas pelo --target-platform
     │   ├── app/proguard-rules.pro keep do ML Kit (sem isso a tradução quebra no release)
     │   ├── app/src/main/AndroidManifest.xml  nome do app (placeholder nomeApp)
-    │   ├── app/src/main/kotlin/.../MainActivity.kt  seletor de arquivos nativo (nome, hora do download, seleção)
+    │   ├── app/src/main/kotlin/.../MainActivity.kt  FlutterFragmentActivity (biometria); seletor de arquivos nativo
+    │   │                         (nome, hora do download, seleção); canal tradutor/janela (FLAG_SECURE)
+    │   ├── app/src/main/res/values(-night)/styles.xml  temas AppCompat (exigido pelo local_auth no Android 7–8)
     │   ├── app/src/debug|profile/AndroidManifest.xml  gerados (permissão de internet em debug/profile)
     │   ├── build.gradle.kts      compileSdk dos plugins = 36; módulos do OpenCV via opencv_modulos.sh
     │   ├── opencv_modulos.sh     só core/imgproc/imgcodecs/photo (OpenCV 22 → 12 MB)
@@ -146,6 +154,7 @@ tradutor-manga/
     │   ├── config_test.dart     tela de configurações (erro legível, inglês embutido)
     │   ├── biblioteca_test.dart dimensões, importar, estado, exportar .cbz, ordem dos capítulos
     │   ├── formatos_test.dart   um arquivo de cada formato (PDF à mão: JPEG, Flate, paleta, objstm, CCITT real), sem suporte
+    │   ├── seguranca_test.dart  PBKDF2 (vetores RFC), espera após erros, bloqueio ao voltar, FLAG_SECURE, telas
     │   ├── perfil_test.dart     faixas com relógio falso, registro, perfil, eventos na esteira, tela
     │   ├── indice_test.dart     pastas, mover, lixeira (30 dias), migração, .zip da pasta, capa
     │   ├── biblioteca_ui_test.dart segurar → selecionar → apagar/mover/favoritar, pastas, busca, lixeira
@@ -184,7 +193,7 @@ Diagnóstico com páginas reais: `app/tool/grupos.dart` (como as falas são agru
 - **Teste no aparelho só pelo app de teste** `…tradutor_manga.teste` (build profile). Nunca instalar/desinstalar o pacote normal em teste: apaga os capítulos do usuário.
 - **Celular do usuário** (moto g75, USB) **só com aviso**: ele usa o aparelho. Peça antes de conectar/usar. Diagnóstico com dados reais: instalar o build *debug* por cima (mesma chave), ler com `adb shell run-as com.tradutormanga.tradutor_manga`, depois reinstalar o release.
 - **PC tem 6 GB de RAM**: emulador + Gradle juntos derrubam o emulador. Compilar primeiro, ligar o emulador depois.
-- **versionCode** sobe a cada release e é igual em todos os APKs (`force-version-code-ignoring-abi`); atual em `app/pubspec.yaml` (1.7.0+2700). A 1.0.0 distribuída usava 2001.
+- **versionCode** sobe a cada release e é igual em todos os APKs (`force-version-code-ignoring-abi`); atual em `app/pubspec.yaml` (1.8.0+2800). A 1.0.0 distribuída usava 2001.
 - APK assinado com a **chave de debug deste PC** (atualizações só instalam por cima se compiladas aqui).
 - `nucleo/` não pode importar Flutter (`dart:ui`), senão sai do isolate e dos testes do host.
 - Experimento com páginas reais do usuário: arquivos só no scratchpad/fora do git (nada de mangá real em fixtures).
@@ -207,4 +216,4 @@ Diagnóstico com páginas reais: `app/tool/grupos.dart` (como as falas são agru
 ## Estado do plano
 
 Fases (ver `implementation_plan.md`): 1 tradutores online (DeepL, Groq, Microsoft, Gemini, LibreTranslate + offline) · 2 texto fora de balão + reconstrução (PatchMatch, borrão guiado) · 3 pastas/favoritos/lixeira/seleção · 4 PDF/tar/tar.gz · 5 perfil e estatísticas · 6 senha · 7 compartilhar por pacote e link na Wi-Fi (7b: Magic Wormhole).
-Fases 1–5 feitas (app 1.4.0–1.7.0). **Próxima: fase 6 (senha do app).**
+Fases 1–6 feitas (app 1.4.0–1.8.0). **Próxima: fase 7 (compartilhar por pacote e link na Wi-Fi).**

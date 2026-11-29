@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../dados/preferencias.dart';
+import '../dados/seguranca.dart';
+import '../servicos/bloqueio.dart';
 import '../servicos/processador.dart';
 import '../servicos/traducao/deepl.dart';
 import '../servicos/tradutor.dart';
@@ -13,7 +15,8 @@ const nomesIdiomas = {
 class Configuracoes extends StatefulWidget {
   final GerenciadorModelos? modelos; // injetável nos testes
   final Processador? proc;
-  const Configuracoes({super.key, this.modelos, this.proc});
+  final Bloqueio? bloq; // injetável nos testes
+  const Configuracoes({super.key, this.modelos, this.proc, this.bloq});
   @override
   State<Configuracoes> createState() => _ConfiguracoesState();
 }
@@ -97,6 +100,138 @@ class _ConfiguracoesState extends State<Configuracoes> {
   }
 
   Preferencias get _prefs => _proc.prefs;
+  Bloqueio get _bl => widget.bloq ?? bloqueio;
+  bool? _temBiometria;
+
+  void _aviso(String t) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t)));
+
+  /// Campos de senha num diálogo; devolve os valores (null = cancelou).
+  Future<List<String>?> _pedirSenhas(String titulo, List<String> rotulos, {String? aviso}) {
+    final cs = [for (final _ in rotulos) TextEditingController()];
+    return showDialog<List<String>>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: Text(titulo),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (aviso != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(aviso)),
+            for (var i = 0; i < rotulos.length; i++)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: TextField(
+                  key: ValueKey('senha-$i'),
+                  controller: cs[i],
+                  obscureText: true,
+                  keyboardType: TextInputType.visiblePassword,
+                  decoration: InputDecoration(labelText: rotulos[i], border: const OutlineInputBorder()),
+                ),
+              ),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.pop(context, [for (final c in cs) c.text]), child: const Text('OK')),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _criarSenha() async {
+    final r = await _pedirSenhas('Criar senha', ['Senha (PIN ou texto)', 'Repita a senha'],
+        aviso: 'Se esquecer a senha, a única saída é apagar os dados do app '
+            '(Configurações do Android › Apps › Tradutor › Apagar dados): os capítulos se perdem.');
+    if (r == null) return;
+    final p = Seguranca.problema(r[0]);
+    if (p != null || r[0] != r[1]) {
+      _aviso(p != null ? 'Senha: $p.' : 'As duas senhas não são iguais.');
+      return;
+    }
+    await _bl.ligar(r[0]);
+    if (mounted) {
+      setState(() {});
+      _aviso('Senha criada.');
+    }
+  }
+
+  Future<void> _trocarSenha() async {
+    final r = await _pedirSenhas('Trocar senha', ['Senha atual', 'Nova senha', 'Repita a nova senha']);
+    if (r == null) return;
+    final p = Seguranca.problema(r[1]);
+    if (p != null || r[1] != r[2]) {
+      _aviso(p != null ? 'Nova senha: $p.' : 'As duas senhas novas não são iguais.');
+      return;
+    }
+    final ok = await _bl.trocar(r[0], r[1]);
+    if (mounted) _aviso(ok ? 'Senha trocada.' : 'Senha atual errada.');
+  }
+
+  Future<void> _tirarSenha() async {
+    final r = await _pedirSenhas('Tirar a senha', ['Senha atual']);
+    if (r == null) return;
+    final ok = await _bl.desligar(r[0]);
+    if (mounted) {
+      setState(() {});
+      _aviso(ok ? 'O app não pede mais senha.' : 'Senha errada.');
+    }
+  }
+
+  List<Widget> _secaoSenha() {
+    if (!_bl.pronto) return const [];
+    final s = _bl.seg;
+    if (s.ativa && _temBiometria == null) {
+      _bl.biometria.disponivel().then((v) {
+        if (mounted) setState(() => _temBiometria = v);
+      });
+    }
+    return [
+      const ListTile(title: Text('Senha do app'), subtitle: Text('Pede a senha ao abrir e ao voltar para o app.')),
+      if (!s.ativa)
+        ListTile(
+          key: const ValueKey('criar-senha'),
+          leading: const Icon(Icons.lock_outline),
+          title: const Text('Criar senha'),
+          onTap: _criarSenha,
+        )
+      else ...[
+        ListTile(leading: const Icon(Icons.password), title: const Text('Trocar senha'), onTap: _trocarSenha),
+        ListTile(leading: const Icon(Icons.lock_open), title: const Text('Tirar a senha'), onTap: _tirarSenha),
+        ListTile(
+          leading: const Icon(Icons.timer_outlined),
+          title: const Text('Pedir de novo ao voltar'),
+          trailing: DropdownButton<int>(
+            value: opcoesMinutos.containsKey(s.minutos) ? s.minutos : 0,
+            items: [for (final e in opcoesMinutos.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
+            onChanged: (v) async {
+              await _bl.configurar(minutos: v);
+              if (mounted) setState(() {});
+            },
+          ),
+        ),
+        if (_temBiometria == true)
+          SwitchListTile(
+            secondary: const Icon(Icons.fingerprint),
+            title: const Text('Desbloquear com a digital'),
+            value: s.biometria,
+            onChanged: (v) async {
+              // confirma que a digital funciona antes de ligar
+              if (v && !await _bl.biometria.autenticar()) return;
+              await _bl.configurar(biometria: v);
+              if (mounted) setState(() {});
+            },
+          ),
+        SwitchListTile(
+          secondary: const Icon(Icons.visibility_off_outlined),
+          title: const Text('Esconder nos apps recentes'),
+          subtitle: const Text('Também impede capturas de tela do app.'),
+          value: s.ocultar,
+          onChanged: (v) async {
+            await _bl.configurar(ocultar: v);
+            if (mounted) setState(() {});
+          },
+        ),
+      ],
+    ];
+  }
 
   List<Widget> _secaoTradutor() {
     final ids = [..._prefs.cadeia, ...motoresOnline.keys.where((id) => !_prefs.cadeia.contains(id))];
@@ -165,6 +300,8 @@ class _ConfiguracoesState extends State<Configuracoes> {
           const Divider(),
           ..._secaoTradutor(),
           const Divider(),
+          ..._secaoSenha(),
+          if (_bl.pronto) const Divider(),
           ListTile(
             leading: const Icon(Icons.delete_sweep_outlined),
             title: const Text('Limpar cache de traduções'),

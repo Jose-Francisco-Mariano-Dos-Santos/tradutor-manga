@@ -110,7 +110,14 @@ Plano original:
 - `[NEW] lib/ui/perfil.dart` — cartões por faixa: **1, 7, 30, 365 dias e desde o início**.
 - Testes com relógio falso (limites das faixas).
 
-## Fase 6 — Senha do app
+## Fase 6 — Senha do app — ✅ FEITA (app 1.8.0, 2026-11-29)
+
+Como ficou: `lib/dados/seguranca.dart`, `lib/servicos/bloqueio.dart`, `lib/ui/bloqueio.dart`, seção nas
+configurações. 30 mil iterações de PBKDF2 (~1 s num celular barato; o hash fica no Keystore e há espera
+após erros). FLAG_SECURE só com a senha ligada (sem senha, capturas de tela continuam). MainActivity
+virou FlutterFragmentActivity e os temas, AppCompat (exigências do local_auth).
+
+Plano original:
 
 - PIN/senha (hash PBKDF2 com sal, nunca em texto), biometria opcional (`local_auth`), bloquear ao voltar do segundo plano após N minutos, tela de bloqueio esconde o conteúdo nos "recentes" (`FLAG_SECURE`).
 - Esqueceu a senha: só apagando os dados do app (avisado ao criar).

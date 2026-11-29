@@ -6,7 +6,8 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
-import io.flutter.embedding.android.FlutterActivity
+import android.view.WindowManager
+import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
@@ -19,7 +20,7 @@ import java.io.File
  * O conteúdo é copiado em fluxo para o cache (o Dart lê como arquivo comum,
  * inclusive .cbz grande sem carregar tudo na memória).
  */
-class MainActivity : FlutterActivity() {
+class MainActivity : FlutterFragmentActivity() { // Fragment: exigido pela biometria (local_auth)
     private var pendente: MethodChannel.Result? = null
 
     companion object {
@@ -32,6 +33,21 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "escolher" -> escolher(result)
+                    else -> result.notImplemented()
+                }
+            }
+        // senha ligada: o conteúdo some da tela de apps recentes (e de capturas)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "tradutor/janela")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "seguro" -> {
+                        if (call.arguments == true) {
+                            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                        } else {
+                            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                        }
+                        result.success(null)
+                    }
                     else -> result.notImplemented()
                 }
             }

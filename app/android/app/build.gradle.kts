@@ -80,4 +80,6 @@ dependencies {
     implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
     implementation("com.google.mlkit:text-recognition-japanese:16.0.1")
     implementation("com.google.mlkit:text-recognition-korean:16.0.1")
+    // tema AppCompat (exigido pelo local_auth no Android 7-8)
+    implementation("androidx.appcompat:appcompat:1.7.0")
 }

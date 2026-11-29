@@ -4,6 +4,7 @@ import 'package:share_plus/share_plus.dart';
 import '../dados/biblioteca.dart';
 import '../dados/indice.dart';
 import '../nucleo/texto.dart';
+import '../servicos/bloqueio.dart';
 import '../servicos/processador.dart';
 
 const rotulos = {
@@ -159,7 +160,7 @@ class Leitor extends StatelessWidget {
         }
       case 'cbz':
         final f = await processador.exportar(c);
-        await SharePlus.instance.share(ShareParams(files: [XFile(f.path)]));
+        await bloqueio.semBloquear(() => SharePlus.instance.share(ShareParams(files: [XFile(f.path)])));
       case 'apagar':
         final ok = await showDialog<bool>(
           context: context,

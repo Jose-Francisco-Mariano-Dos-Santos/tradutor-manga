@@ -12,11 +12,15 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 
 import '../dados/biblioteca.dart';
+import 'bloqueio.dart';
 
 const _canal = MethodChannel('tradutor/arquivos');
 
 /// null = cancelado.
-Future<List<Entrada>?> escolherArquivos() async {
+Future<List<Entrada>?> escolherArquivos() =>
+    bloqueio.semBloquear(_escolher); // o seletor leva o app ao 2º plano: não pede a senha na volta
+
+Future<List<Entrada>?> _escolher() async {
   if (Platform.isAndroid) {
     final r = await _canal.invokeListMethod<Map>('escolher');
     if (r == null || r.isEmpty) return null;

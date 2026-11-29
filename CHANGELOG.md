@@ -1,5 +1,19 @@
 # Histórico de versões
 
+## App 1.8.0 (versionCode 2800) — 2026-11-29
+
+### Novo (fase 6: senha do app)
+- **Senha ou PIN** (Configurações › Senha do app): pedida ao abrir e ao voltar
+  para o app (na hora, ou depois de 1, 5 ou 15 minutos). Escolher arquivos e
+  compartilhar não contam como "sair".
+- **Digital** opcional (confirma que funciona antes de ligar).
+- Com a senha ligada, o conteúdo **some dos apps recentes** (e o app não
+  aceita captura de tela; dá para desligar).
+- Só um hash (PBKDF2-SHA256 com sal) fica guardado, no cofre do Android.
+  Depois de 5 erros seguidos, espera de 30 s que dobra a cada erro (fechar o
+  app não zera). Esqueceu a senha: só apagando os dados do app — avisado ao
+  criar.
+
 ## App 1.7.0 (versionCode 2700) — 2026-11-29
 
 ### Novo (fase 5: perfil e estatísticas)

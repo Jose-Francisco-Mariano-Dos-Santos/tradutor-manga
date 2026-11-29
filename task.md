@@ -1,3 +1,14 @@
+# Fase 6 — Senha do app (checklist) — concluída (app 1.8.0)
+
+- [x] `lib/dados/seguranca.dart` — PBKDF2-SHA256 + sal no cofre, espera crescente após 5 erros (persistente)
+- [x] `lib/servicos/bloqueio.dart` — ao abrir / ao voltar após N min, semBloquear (seletor, compartilhar), biometria, FLAG_SECURE
+- [x] `lib/ui/bloqueio.dart` — Porteiro por cima de todas as telas (Overlay próprio), TelaBloqueio
+- [x] Configurações: criar (aviso de esquecer), trocar, tirar, minutos, digital, esconder nos recentes
+- [x] Android: FlutterFragmentActivity, temas AppCompat, canal tradutor/janela
+- [x] Testes (`seguranca_test.dart`, 9) — o da tela achou o defeito do Overlay (falha sem a correção)
+- [x] testar.sh, release, docs, commit + tag
+- [ ] No celular: digital, FLAG_SECURE e o tema AppCompat (precisa de licença para usar o aparelho)
+
 # Fase 5 — Perfil e estatísticas (checklist) — concluída (app 1.7.0)
 
 - [x] `lib/dados/perfil.dart` — Perfil (nome, descrição, foto, criado) e Eventos (eventos.jsonl, resumo por faixa)

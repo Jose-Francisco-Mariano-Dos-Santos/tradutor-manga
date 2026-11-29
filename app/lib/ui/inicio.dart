@@ -7,6 +7,7 @@ import '../dados/indice.dart';
 import '../nucleo/motor.dart';
 import '../nucleo/texto.dart';
 import '../servicos/arquivos.dart';
+import '../servicos/bloqueio.dart';
 import '../servicos/processador.dart';
 import '../servicos/traducao/motor.dart';
 import 'biblioteca/lixeira.dart';
@@ -259,7 +260,7 @@ class _InicioState extends State<Inicio> {
     }
     if (!mounted || arquivos.isEmpty) return;
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
-    await SharePlus.instance.share(ShareParams(files: arquivos));
+    await bloqueio.semBloquear(() => SharePlus.instance.share(ShareParams(files: arquivos)));
   }
 
   Future<void> _acao(String a) async {
