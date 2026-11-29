@@ -153,6 +153,18 @@ class Indice {
     return r;
   }
 
+  /// Caminho [(nome, cor)] a partir da raiz (pacote de outro aparelho):
+  /// reaproveita a pasta de mesmo nome em cada nível ou cria. Vazio = raiz.
+  String? garantirCaminho(List<(String, int)> caminho) {
+    String? pai;
+    for (final (nome, cor) in caminho) {
+      final limpo = _nomeLimpo(nome).toLowerCase();
+      pai = subpastas(pai).where((p) => p.nome.toLowerCase() == limpo).firstOrNull?.id ??
+          criarPasta(nome, paiId: pai, cor: cor).id;
+    }
+    return pai;
+  }
+
   /// Capítulos (fora da lixeira) dentro de [id], em qualquer nível.
   List<String> capitulosEm(String id) {
     final ds = descendentes(id);

@@ -1,5 +1,23 @@
 # Histórico de versões
 
+## App 1.9.0 (versionCode 2900) — 2026-11-29
+
+### Novo (fase 7: compartilhar entre pessoas)
+- **Link na Wi-Fi**: segure o dedo nos capítulos/pastas › compartilhar › Link na
+  Wi-Fi (ou menu › Compartilhar tudo por link). O app mostra um **QR code** e o
+  link `http://192.168.x.x:porta/c/<token>`, que funciona enquanto a tela estiver
+  aberta (para sozinho após 30 min sem uso ou 30 tentativas com link errado).
+  - Outro celular com o app: menu › **Receber por link** (lê o QR ou cola o link):
+    baixa só o que é novo ou mudou, com pastas e favoritos; o que foi apagado lá
+    vai para a lixeira daqui. Mesmo capítulo dos dois lados: o mais recente vence.
+  - Navegador: página com os .cbz para baixar. Terminal: `curl -OJ <link>`.
+- **Pacote do app**: compartilhar como "Arquivo do app" gera um .cbz que
+  qualquer leitor abre e que, importado no app (Novo capítulo), volta pronto —
+  sem traduzir de novo, com originais (dá para refazer), OCR, pasta, favorito e
+  ordem. "Só as páginas traduzidas" continua gerando o .cbz menor de antes.
+- Leitor de QR pelo Google Play Services (o APK cresce pouco); pede a câmera só
+  na hora de ler.
+
 ## App 1.8.0 (versionCode 2800) — 2026-11-29
 
 ### Novo (fase 6: senha do app)

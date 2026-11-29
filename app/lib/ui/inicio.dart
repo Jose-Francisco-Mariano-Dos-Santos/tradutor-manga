@@ -4,14 +4,17 @@ import 'package:share_plus/share_plus.dart';
 
 import '../dados/biblioteca.dart';
 import '../dados/indice.dart';
+import '../dados/pacote.dart';
 import '../nucleo/motor.dart';
 import '../nucleo/texto.dart';
 import '../servicos/arquivos.dart';
 import '../servicos/bloqueio.dart';
+import '../servicos/compartilhar/servidor.dart';
 import '../servicos/processador.dart';
 import '../servicos/traducao/motor.dart';
 import 'biblioteca/lixeira.dart';
 import 'biblioteca/pasta.dart';
+import 'compartilhar.dart';
 import 'config.dart';
 import 'leitor.dart';
 import 'perfil.dart';
@@ -169,6 +172,9 @@ class _InicioState extends State<Inicio> {
             const PopupMenuItem(value: 'pasta', child: Text('Nova pasta')),
             if (widget.pasta != null) const PopupMenuItem(value: 'editar', child: Text('Editar esta pasta')),
             const PopupMenuItem(value: 'ordem', child: Text('Ordenar…')),
+            const PopupMenuItem(value: 'receber', child: Text('Receber por link')),
+            PopupMenuItem(
+                value: 'link', child: Text(widget.pasta == null ? 'Compartilhar tudo por link' : 'Compartilhar esta pasta por link')),
             const PopupMenuItem(value: 'perfil', child: Text('Perfil e estatísticas')),
             const PopupMenuItem(value: 'lixeira', child: Text('Lixeira')),
             const PopupMenuItem(value: 'todos', child: Text('Apagar todos…')),
@@ -249,14 +255,54 @@ class _InicioState extends State<Inicio> {
   }
 
   Future<void> _compartilhar() async {
+    final modo = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(
+            leading: const Icon(Icons.wifi),
+            title: const Text('Link na Wi-Fi'),
+            subtitle: const Text('QR code; o outro app recebe com pastas e favoritos'),
+            onTap: () => Navigator.pop(ctx, 'link'),
+          ),
+          ListTile(
+            leading: const Icon(Icons.inventory_2_outlined),
+            title: const Text('Arquivo do app'),
+            subtitle: const Text('.cbz com os originais: o outro app importa pronto (cerca de 2× maior)'),
+            onTap: () => Navigator.pop(ctx, 'pacote'),
+          ),
+          ListTile(
+            leading: const Icon(Icons.image_outlined),
+            title: const Text('Só as páginas traduzidas'),
+            subtitle: const Text('.cbz menor, para qualquer leitor'),
+            onTap: () => Navigator.pop(ctx, 'simples'),
+          ),
+        ]),
+      ),
+    );
+    if (modo == null || !mounted) return;
+    if (modo == 'link') {
+      final i = p.bib.indice;
+      final n = _selCaps.length + _selPastas.length;
+      final titulo = n == 1
+          ? (_selPastas.isNotEmpty ? i.pastas[_selPastas.first]!.nome : _selCaps.first)
+          : '$n capítulos e pastas';
+      final escopo = Escopo(capitulos: {..._selCaps}, pastas: {..._selPastas});
+      _limparSelecao();
+      await Navigator.push(
+          context, MaterialPageRoute(builder: (_) => TelaLink(escopo: escopo, titulo: titulo, proc: widget.proc)));
+      return;
+    }
+    final pacote = modo == 'pacote';
     _avisar('Preparando os arquivos…');
     final arquivos = <XFile>[];
     for (final id in _selPastas) {
-      arquivos.add(XFile((await p.exportarPasta(id)).path));
+      arquivos.add(XFile((await p.exportarPasta(id, pacote: pacote)).path));
     }
     for (final n in _selCaps) {
       final c = p.bib.capitulo(n);
-      if (c != null) arquivos.add(XFile((await p.exportar(c)).path));
+      if (c != null) arquivos.add(XFile((await p.exportar(c, pacote: pacote)).path));
     }
     if (!mounted || arquivos.isEmpty) return;
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
@@ -290,6 +336,17 @@ class _InicioState extends State<Inicio> {
           ]),
         );
         if (modo != null) p.mudarOrdem(modo);
+      case 'receber':
+        await Navigator.push(context, MaterialPageRoute(builder: (_) => TelaReceber(proc: widget.proc)));
+      case 'link':
+        final pasta = widget.pasta;
+        await Navigator.push(
+            context,
+            MaterialPageRoute(
+                builder: (_) => TelaLink(
+                    escopo: pasta == null ? const Escopo(tudo: true) : Escopo(pastas: {pasta}),
+                    titulo: pasta == null ? 'Biblioteca' : p.bib.indice.pastas[pasta]!.nome,
+                    proc: widget.proc)));
       case 'perfil':
         await Navigator.push(context, MaterialPageRoute(builder: (_) => TelaPerfil(proc: widget.proc)));
       case 'lixeira':
@@ -316,10 +373,26 @@ class _InicioState extends State<Inicio> {
       builder: (_) => _NovoCapitulo(p.bib.ultimaConfig()),
     );
     if (cfg == null || !context.mounted) return;
-    final entradas = await escolherArquivos();
+    var entradas = await escolherArquivos();
     if (entradas == null || !context.mounted) return;
     final aviso = ScaffoldMessenger.of(context);
     aviso.showSnackBar(const SnackBar(content: Text('Copiando as páginas...')));
+    // pacotes do app (.cbz/.zip com tradutor.json) voltam prontos, sem traduzir
+    final pacotes = [for (final e in entradas) if (e.caminho != null && await ehPacote(e.caminho!)) e];
+    if (pacotes.isNotEmpty) {
+      final r = ResultadoImportacao();
+      for (final e in pacotes) {
+        r.somar(await p.receberPacote(e.caminho!));
+      }
+      entradas = [for (final e in entradas) if (!pacotes.contains(e)) e];
+      if (entradas.isEmpty) {
+        await limparCopias(pacotes);
+        aviso.hideCurrentSnackBar();
+        aviso.showSnackBar(SnackBar(content: Text('Pacote: ${r.resumo()}'), duration: const Duration(seconds: 6)));
+        return;
+      }
+      await limparCopias(pacotes);
+    }
     Capitulo? cap;
     try {
       cap = await p.bib.importar(cfg.$2, entradas, cfg.$1, ordemPaginas: cfg.$3);

@@ -2,6 +2,7 @@
 // k_N.jpg (tiles traduzidos) e estado.json.
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:archive/archive_io.dart';
@@ -9,6 +10,7 @@ import 'package:archive/archive_io.dart';
 import '../nucleo/modelos.dart';
 import '../nucleo/motor.dart';
 import 'indice.dart';
+import 'pacote.dart';
 import 'pdf.dart';
 
 const extensoesImagem = {'.png', '.jpg', '.jpeg', '.jfif', '.webp', '.bmp', '.gif'};
@@ -246,7 +248,14 @@ class Capitulo {
   /// Problema que o usuário resolve (idioma trocado, página pequena demais); '' = nenhum.
   String alerta = '';
 
+  /// Mesmo capítulo em aparelhos diferentes (compartilhar): o mesmo [id].
+  String id = '';
+
+  /// Última mudança (segundos); entre aparelhos, o mais recente vence.
+  double modificado = 0;
+
   Capitulo(this.dir) {
+    var lido = false;
     try {
       final j = jsonDecode(File('${dir.path}/estado.json').readAsStringSync()) as Map;
       cfg = Config.fromJson(j);
@@ -262,8 +271,15 @@ class Capitulo {
       };
       ordemPaginas = j['ordemPaginas'] as String? ?? '';
       alerta = j['alerta'] as String? ?? '';
+      id = j['id'] as String? ?? '';
+      modificado = (j['modificado'] as num? ?? criado).toDouble();
+      lido = true;
     } catch (_) {
       cfg = const Config();
+    }
+    if (id.isEmpty) {
+      id = novoIdCapitulo();
+      if (lido) salvar(tocar: false); // capítulo de antes da 1.9.0
     }
   }
 
@@ -292,8 +308,11 @@ class Capitulo {
     File('${dir.path}/ocr/$k.json').writeAsStringSync(jsonEncode([for (final l in linhas) l.toJson()]));
   }
 
-  void salvar() {
+  /// [tocar]: conta como mudança ([modificado] = agora). Falso ao receber
+  /// de outro aparelho (fica com a data de lá).
+  void salvar({bool tocar = true}) {
     if (!dir.existsSync()) return;
+    if (tocar) modificado = DateTime.now().millisecondsSinceEpoch / 1000;
     final tmp = File('${dir.path}/estado.json.tmp');
     tmp.writeAsStringSync(jsonEncode({
       ...cfg.toJson(),
@@ -307,9 +326,17 @@ class Capitulo {
       'arquivos': {for (final e in arquivos.entries) e.key: e.value.toJson()},
       'ordemPaginas': ordemPaginas,
       if (alerta.isNotEmpty) 'alerta': alerta,
+      'id': id,
+      'modificado': modificado,
     }), flush: true);
     tmp.renameSync('${dir.path}/estado.json');
   }
+}
+
+/// 16 dígitos hexadecimais aleatórios.
+String novoIdCapitulo() {
+  final r = math.Random.secure();
+  return [for (var i = 0; i < 8; i++) r.nextInt(256).toRadixString(16).padLeft(2, '0')].join();
 }
 
 /// Uma página a importar: nome e um jeito de ler os bytes.
@@ -339,8 +366,8 @@ class Biblioteca {
   List<Capitulo> capitulos() {
     final vistos = <String>{};
     for (final d in raiz.listSync().whereType<Directory>()) {
-      if (!File('${d.path}/estado.json').existsSync()) continue;
       final nome = d.path.split(Platform.pathSeparator).last;
+      if (nome.startsWith('.') || !File('${d.path}/estado.json').existsSync()) continue;
       vistos.add(nome);
       _caps.putIfAbsent(nome, () => Capitulo(d));
     }
@@ -392,8 +419,9 @@ class Biblioteca {
     indice.editarPasta(p.id, capaPropria: bytes != null);
   }
 
-  /// .zip da pasta com as subpastas, um .cbz por capítulo.
-  Future<File> exportarZipPasta(String pastaId, Directory tmp) async {
+  /// .zip da pasta com as subpastas, um .cbz por capítulo ([pacote]: pacote
+  /// do app, com originais e tradutor.json).
+  Future<File> exportarZipPasta(String pastaId, Directory tmp, {bool pacote = false}) async {
     final raizPasta = indice.pastas[pastaId]!;
     final base = indice.caminho(pastaId).length - 1;
     final destino = File('${tmp.path}/${_nomeArquivo(raizPasta.nome)}.zip');
@@ -403,7 +431,7 @@ class Biblioteca {
       for (final nome in indice.capitulosEm(pastaId)) {
         final c = capitulo(nome);
         if (c == null) continue;
-        final cbz = await exportarCbz(c, trabalho);
+        final cbz = pacote ? await exportarPacote(this, c, trabalho) : await exportarCbz(c, trabalho);
         final pastas = indice.caminho(indice.pastaDe(nome)).skip(base).map((p) => _nomeArquivo(p.nome));
         await enc.addFile(cbz, '${pastas.join('/')}/${c.nome}.cbz');
         cbz.deleteSync();
@@ -550,13 +578,7 @@ class Biblioteca {
       if (ignorados.isNotEmpty) throw FormatoNaoSuportado(ignorados.join('\n'));
       return null;
     }
-    var base = nome.replaceAll(RegExp(r'[^\w\- ]', unicode: true), '').trim();
-    if (base.isEmpty) base = 'Capítulo ${capitulos().length + 1}';
-    if (base.length > 60) base = base.substring(0, 60).trim();
-    var finalNome = base;
-    for (var n = 2; Directory('${raiz.path}/$finalNome').existsSync(); n++) {
-      finalNome = '$base ($n)';
-    }
+    final finalNome = nomeLivre(nome);
     final cap = Capitulo(Directory('${raiz.path}/$finalNome')..createSync());
     _caps[finalNome] = cap;
     Directory('${cap.dir.path}/orig').createSync();
@@ -585,6 +607,42 @@ class Biblioteca {
     cap.status = 'fila';
     cap.salvar();
     return cap;
+  }
+
+  /// Nome de pasta válido e ainda não usado ("Nome (2)" se já houver).
+  String nomeLivre(String nome) {
+    var base = nome.replaceAll(RegExp(r'[^\w\- ]', unicode: true), '').trim();
+    if (base.isEmpty) base = 'Capítulo ${capitulos().length + 1}';
+    if (base.length > 60) base = base.substring(0, 60).trim();
+    var finalNome = base;
+    for (var n = 2; Directory('${raiz.path}/$finalNome').existsSync(); n++) {
+      finalNome = '$base ($n)';
+    }
+    return finalNome;
+  }
+
+  /// Capítulo com este [id] (compartilhar), ou null.
+  Capitulo? porId(String id) => capitulos().where((c) => c.id == id).firstOrNull;
+
+  /// Põe [novo] (pasta pronta, fora da biblioteca) no lugar de [nome]
+  /// (ou como capítulo novo). Pastas, favorito e lixeira ficam como estão.
+  Capitulo instalar(Directory novo, String nome) {
+    final destino = Directory('${raiz.path}/$nome');
+    Directory? velho;
+    if (destino.existsSync()) velho = destino.renameSync('${raiz.path}/.velho_${DateTime.now().microsecondsSinceEpoch}');
+    novo.renameSync(destino.path);
+    velho?.deleteSync(recursive: true);
+    final c = Capitulo(destino);
+    _caps[nome] = c;
+    return c;
+  }
+
+  /// Restos de uma importação interrompida (app fechado no meio).
+  void limparRestos() {
+    for (final d in raiz.listSync().whereType<Directory>()) {
+      final n = d.path.split(Platform.pathSeparator).last;
+      if (n.startsWith('.recebendo_') || n.startsWith('.velho_')) d.deleteSync(recursive: true);
+    }
   }
 
   /// Reordena as páginas de um capítulo já importado (sem importar de novo).
@@ -645,7 +703,7 @@ class Biblioteca {
     for (final k in c.chaves) {
       final fs = c.arquivosTraduzidos(k).where((f) => f.existsSync()).toList();
       if (fs.isEmpty) {
-        await enc.addFile(c.orig(k), '${(++n).toString().padLeft(4, '0')}${_extReal(c.orig(k))}');
+        await enc.addFile(c.orig(k), '${(++n).toString().padLeft(4, '0')}${extensaoReal(c.orig(k))}');
       }
       for (final f in fs) {
         await enc.addFile(f, '${(++n).toString().padLeft(4, '0')}.jpg');
@@ -655,7 +713,8 @@ class Biblioteca {
     return destino;
   }
 
-  String _extReal(File f) {
+  /// .png/.webp/.jpg pelos primeiros bytes (orig/k.img não tem extensão).
+  String extensaoReal(File f) {
     final b = f.openSync()..setPositionSync(0);
     final cab = b.readSync(4);
     b.closeSync();

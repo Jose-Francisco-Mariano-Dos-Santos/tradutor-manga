@@ -14,7 +14,10 @@ import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:tradutor_manga/dados/biblioteca.dart';
+import 'package:tradutor_manga/dados/pacote.dart';
 import 'package:tradutor_manga/dados/preferencias.dart';
+import 'package:tradutor_manga/servicos/compartilhar/cliente.dart';
+import 'package:tradutor_manga/servicos/compartilhar/servidor.dart';
 import 'package:tradutor_manga/nucleo/motor.dart';
 import 'package:tradutor_manga/servicos/processador.dart';
 import 'package:tradutor_manga/servicos/tradutor.dart';
@@ -119,6 +122,32 @@ void main() {
         }
         print('SAIDA ${ext.path}');
       }
+    });
+  });
+
+  // Fase 7 no aparelho: servidor HTTP do link (dart:io no Android), pelo IP
+  // da Wi-Fi, e o pacote recebido numa segunda biblioteca.
+  testWidgets('link na Wi-Fi: servidor no celular, lista e pacote', (t) async {
+    await t.runAsync(() async {
+      final cap = processador.bib.visiveis().first;
+      final srv = await processador.servidor(Escopo(capitulos: {cap.nome}), 'teste');
+      await srv.iniciar();
+      final ips = await enderecosLocais();
+      print('LINK IPs $ips');
+      final link = Uri.parse(srv.link(ips.firstOrNull ?? '127.0.0.1'));
+      final cli = ClienteCompartilhar();
+      final lista = await cli.lista(link);
+      expect(lista.capitulos.single.id, cap.id);
+      final outra = Biblioteca(Directory('${(await getTemporaryDirectory()).path}/outra_${DateTime.now().millisecondsSinceEpoch}'));
+      final f = File('${(await getTemporaryDirectory()).path}/recebido_${cap.id}.cbz');
+      await cli.baixar(link, cap.id, f);
+      final r = await importarPacote(outra, f.path);
+      expect(r.novos, hasLength(1));
+      expect(outra.capitulo(r.novos.single)!.paginas, cap.paginas);
+      cli.fechar();
+      await srv.parar();
+      outra.raiz.deleteSync(recursive: true);
+      f.deleteSync();
     });
   });
 

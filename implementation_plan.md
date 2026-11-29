@@ -123,7 +123,12 @@ Plano original:
 - Esqueceu a senha: só apagando os dados do app (avisado ao criar).
 - Testes do hash e do fluxo de bloqueio.
 
-## Fase 7 — Compartilhar e sincronizar entre pessoas
+## Fase 7 — Compartilhar e sincronizar entre pessoas — ✅ FEITA (app 1.9.0, 2026-11-29)
+
+Como ficou: `lib/dados/pacote.dart`, `lib/servicos/compartilhar/{servidor,cliente}.dart`, `lib/ui/compartilhar.dart`.
+Capítulo recebido que já existe aqui: só o conteúdo muda (nome, pasta e favorito daqui ficam). Capítulo
+traduzindo neste aparelho não é trocado (aviso "tente depois"). Sincronia só quando o usuário pede.
+
 
 Decidido: **A + B**, com **link** (pedido do usuário):
 - **A. Pacote:** exportar capítulo/pasta como `.cbz`/`.zip` com metadados (`tradutor.json`); importar mantém pasta, ordem, favoritos.
@@ -139,6 +144,67 @@ Decidido: **A + B**, com **link** (pedido do usuário):
   Fica para depois da fase 7, se a B não bastar. Serviços de "upload anônimo por link" foram
   descartados (privacidade e termos que proíbem esse tipo de conteúdo).
 - Conflitos: o mais recente vence por capítulo; apagados vão para a lixeira do outro lado.
+
+### Detalhamento (2026-11-29, aprovado)
+
+**Identidade do capítulo.** `estado.json` ganha `id` (aleatório, 16 hex, criado ao importar ou na
+1ª leitura de capítulo antigo) e `modificado` (segundos). `salvar()` atualiza `modificado`;
+ao receber de outro aparelho grava o `modificado` de lá (os dois ficam iguais → não baixa de novo).
+
+**Pacote = .cbz que qualquer leitor abre** (sem duplicar imagens):
+```
+0001.jpg 0002.jpg …            páginas traduzidas (o que os leitores mostram, como hoje)
+tradutor.json                  versão do formato, id, nome, modificado, criado, cfg, pasta
+                               (caminho de nomes+cores), favorito, páginas: k -> estado, dims,
+                               arquivos, e quais 000N.jpg são os tiles da página k
+tradutor/orig/<k>.img          originais (.img: leitores ignoram) → dá para refazer do outro lado
+tradutor/ocr/<k>.json          OCR salvo (refazer sem ler de novo)
+```
+Pasta = `.zip` com um pacote .cbz por capítulo nas subpastas (como hoje). Ao compartilhar por
+arquivo, o app pergunta: **pacote do app** (com originais, ~2× maior) ou **só as traduzidas** (.cbz de hoje).
+Importar (botão "Novo capítulo" ou receber pelo link) reconhece `tradutor.json` e restaura tudo
+pronto, sem traduzir de novo: pasta (recria ou reaproveita a de mesmo nome), favorito, ordem
+das páginas, data de criação (ordem "em que adicionei"), OCR. Mesmo `id` já na biblioteca: o mais
+recente (`modificado`) vence; o mais antigo é ignorado; o local mantém o nome.
+
+**Link na Wi-Fi.** `HttpServer` em `0.0.0.0`, porta livre, token de 128 bits (comparação em tempo
+constante); para ao sair da tela, após 30 min parado ou após 30 tokens errados.
+```
+GET /c/<token>            navegador (Accept: text/html): página com a lista e links .cbz/.zip
+                          curl/outros: o arquivo (.cbz de 1 capítulo, .zip da pasta) — `curl -OJ <link>`
+GET /c/<token>/lista.json capítulos {id, nome, modificado, pasta, favorito} + apagados {id, em}
+GET /c/<token>/cap/<id>   pacote .cbz do capítulo (gerado na hora, guardado até fechar)
+```
+Receber no app: colar o link ou ler o QR → compara a lista com a biblioteca → baixa só o que é novo
+ou mais recente (progresso, cancelar) → capítulos que estão na lixeira de lá e não mudaram aqui
+depois disso vão para a lixeira daqui. IP mostrado: endereços IPv4 privados (Wi-Fi e roteador do
+próprio celular). HTTP sem TLS: só a mesma rede alcança, o token protege; avisado na tela.
+
+**Arquivos**
+- `[NEW] app/lib/dados/pacote.dart` — `exportarPacote(cap, tmp, originais:)`, `lerPacote` /
+  `importarPacote(bib, arquivo)` (um .cbz ou .zip de .cbz), `ResultadoImportacao` (novos, atualizados, ignorados)
+- `[MODIFY] app/lib/dados/biblioteca.dart` — `Capitulo.id/modificado`; `exportarZipPasta(…, pacote:)`;
+  `substituir` (troca o conteúdo mantendo o nome); `importar` desvia para o pacote quando há `tradutor.json`
+- `[MODIFY] app/lib/dados/indice.dart` — `garantirCaminho([nomes/cores])` (recria/reaproveita pastas)
+- `[NEW] app/lib/servicos/compartilhar/servidor.dart` — `ServidorCompartilhar` (rotas acima, enderecos())
+- `[NEW] app/lib/servicos/compartilhar/cliente.dart` — `ClienteCompartilhar`: `lista`, `sincronizar` (progresso, cancelar)
+- `[MODIFY] app/lib/servicos/processador.dart` — `receberPacote`, `sincronizar(link)`: cancela a tradução
+  do capítulo que vai ser trocado; eventos `compartilhado`
+- `[NEW] app/lib/ui/compartilhar.dart` — `TelaLink` (QR, link, copiar, instrução do curl, quem baixou,
+  parar) e `TelaReceber` (colar/ler QR, lista do que vai mudar, progresso)
+- `[MODIFY] app/lib/ui/inicio.dart` — compartilhar: "Arquivo (pacote)", "Arquivo (só traduzidas)",
+  "Link na Wi-Fi"; menu: "Receber por link"
+- `[MODIFY] app/pubspec.yaml` — `qr_flutter` (desenhar), `mobile_scanner` (ler; versão *unbundled*,
+  modelo do Google Play Services, para não crescer o APK); 1.9.0+2900
+- `[MODIFY] app/android/...` — permissão de câmera; regras do R8 se o `mobile_scanner` precisar;
+  `scripts/conferir_apk.sh` confere as classes do leitor de QR
+- `[NEW] app/test/compartilhar_test.dart` — pacote ida e volta (pasta, favorito, ordem, OCR, tiles, nada
+  retraduzido), mesmo id mais novo/mais velho, lixeira do outro lado, servidor real no loopback
+  (token errado = 404, HTML p/ navegador, .cbz p/ curl, lista.json), sincronizar duas bibliotecas
+- Docs: CLAUDE.md (árvore), CHANGELOG, README (como usar o link/curl), task.md
+
+**Fora desta fase:** Magic Wormhole pela internet (7b); sincronia automática em segundo plano
+(o celular que compartilha precisa estar com a tela de link aberta).
 
 Aviso: compartilhar mangá traduzido entre pessoas envolve direitos autorais; o app só move arquivos que o usuário já tem (sem catálogo público).
 

@@ -94,6 +94,10 @@ tradutor-manga/
     │   │   │   ├── deepl.dart     MotorDeepl (lote + context, :fx = grátis, uso do mês)
     │   │   │   ├── microsoft.dart MotorMicrosoft (Azure v3, região)
     │   │   │   └── libretranslate.dart MotorLibre (servidor configurável)
+    │   │   ├── compartilhar/    link na mesma Wi-Fi
+    │   │   │   ├── servidor.dart  ServidorCompartilhar (HttpServer, token, /c/<t>: HTML/arquivo, lista.json, cap/<id>,
+    │   │   │   │                  tudo.zip; para ocioso/erros), Escopo, enderecosLocais
+    │   │   │   └── cliente.dart   ClienteCompartilhar (lista, baixar), planejar → PlanoSincronia, normalizarLink
     │   │   ├── bloqueio.dart    Bloqueio (ciclo de vida: pede a senha ao voltar após N min; semBloquear p/ seletor e
     │   │   │                    compartilhar), Biometria (local_auth), FLAG_SECURE pelo canal tradutor/janela
     │   │   ├── render.dart      desenha o texto na GPU (PictureRecorder) em camadas pequenas
@@ -108,14 +112,18 @@ tradutor-manga/
     │   │   │                    RGB, paleta, CMYK, fax CCITT); montarPng
     │   │   ├── ccitt.dart       decodificarCcitt: fax Grupo 4 e Grupo 3 1D (PDF escaneado em P&B)
     │   │   ├── indice.dart      Indice (biblioteca.json): Pasta (nome, cor, capa, pai), favoritos, lixeira (30 dias),
-    │   │   │                    mover (bloqueia pasta dentro de si), caminho, descendentes, sincronizar (migração)
+    │   │   │                    mover (bloqueia pasta dentro de si), caminho, descendentes, sincronizar (migração),
+    │   │   │                    garantirCaminho (pastas de um pacote)
+    │   │   ├── pacote.dart      pacote do app (.cbz + tradutor.json + tradutor/orig, ocr): exportarPacote,
+    │   │   │                    exportarZipPacotes, ehPacote, importarPacote (mesmo id: mais recente vence)
     │   │   ├── preferencias.dart Preferencias (cadeia de motores + extras em tradutores.json; ordemPara/motores),
     │   │   │                    Cofre/CofreSeguro (chaves só no flutter_secure_storage)
-    │   │   └── biblioteca.dart  Capitulo (estado.json com alerta, orig/, ocr/, k_N.jpg); importar (imagens, .zip/.cbz/
+    │   │   └── biblioteca.dart  Capitulo (estado.json com alerta, id e modificado, orig/, ocr/, k_N.jpg); importar (imagens, .zip/.cbz/
     │   │                        .epub, .pdf, .tar/.cbt e .tar.gz/.bz2/.xz em fluxo; .rar/.7z = FormatoNaoSuportado);
     │   │                        índice, visiveis, ordenados(pasta:), capaDaPasta/definirCapa, exportarZipPasta, apagarDeVez;
     │   │                        dimensoes (cabeçalho); ordens/ordenarCapitulos; ordensPaginas/ordenarPaginas;
-    │   │                        reordenarPaginas; exportarCbz; ordemNatural
+    │   │                        reordenarPaginas; exportarCbz; nomeLivre, porId, instalar (troca o conteúdo),
+    │   │                        limparRestos; ordemNatural
     │   └── ui/
     │       ├── inicio.dart      biblioteca: pastas + capítulos da pasta, caminho, busca, favoritos, seleção (segurar:
     │       │                    apagar/mover/favoritar/compartilhar), menu (nova pasta, lixeira, apagar todos),
@@ -126,6 +134,8 @@ tradutor-manga/
     │       ├── leitor.dart      páginas em tiles, alerta, faixa de falha, anterior/próximo da mesma pasta, menu
     │       │                    (refazer, ordem das páginas, idioma original, .cbz, apagar = lixeira)
     │       ├── bloqueio.dart    Porteiro (MaterialApp.builder, Overlay próprio) + TelaBloqueio
+    │       ├── compartilhar.dart TelaLink (QR, link, curl, quem baixou), TelaReceber (colar/ler QR, o que muda,
+    │       │                    progresso), leitor de QR (mobile_scanner)
     │       ├── perfil.dart      TelaPerfil: foto (GIF/WebP animado, círculo), nome, descrição, números por faixa
     │       └── config.dart      idiomas baixados (ML Kit), seção Tradutor (ligar/ordem/chave/testar), Senha do app
     │                            (criar/trocar/tirar, minutos, digital, esconder nos recentes), limpar cache, desempenho
@@ -140,7 +150,7 @@ tradutor-manga/
     │   ├── app/src/debug|profile/AndroidManifest.xml  gerados (permissão de internet em debug/profile)
     │   ├── build.gradle.kts      compileSdk dos plugins = 36; módulos do OpenCV via opencv_modulos.sh
     │   ├── opencv_modulos.sh     só core/imgproc/imgcodecs/photo (OpenCV 22 → 12 MB)
-    │   ├── gradle.properties     force-version-code-ignoring-abi
+    │   ├── gradle.properties     force-version-code-ignoring-abi; mobile_scanner unbundled (modelo do Play Services)
     │   └── settings.gradle.kts, gradle/wrapper/gradle-wrapper.properties   gerados
     ├── test/                  testes de unidade/widget (host, sem celular)
     │   ├── fakes.dart           AmbienteFalso (cofre, cliente HTTP), TrilhaFalsa, OcrFalso, ModelosFalsos,
@@ -155,9 +165,12 @@ tradutor-manga/
     │   ├── biblioteca_test.dart dimensões, importar, estado, exportar .cbz, ordem dos capítulos
     │   ├── formatos_test.dart   um arquivo de cada formato (PDF à mão: JPEG, Flate, paleta, objstm, CCITT real), sem suporte
     │   ├── seguranca_test.dart  PBKDF2 (vetores RFC), espera após erros, bloqueio ao voltar, FLAG_SECURE, telas
+    │   ├── compartilhar_test.dart pacote ida e volta, mais recente vence, zip de pasta, pacote quebrado, servidor
+    │   │                        real no loopback (HTML/curl/404/erros), sincronizar duas bibliotecas (só test(), sem widgets)
     │   ├── perfil_test.dart     faixas com relógio falso, registro, perfil, eventos na esteira, tela
     │   ├── indice_test.dart     pastas, mover, lixeira (30 dias), migração, .zip da pasta, capa
-    │   ├── biblioteca_ui_test.dart segurar → selecionar → apagar/mover/favoritar, pastas, busca, lixeira
+    │   ├── biblioteca_ui_test.dart segurar → selecionar → apagar/mover/favoritar, pastas, busca, lixeira,
+    │   │                        folha de compartilhar, link errado no receber
     │   ├── paginas_test.dart    ordem das páginas (fixture real: nomes UUID + hora do download)
     │   ├── traducao_texto_test.dart pontuação de scanlation, dicionário, correção do OCR (casos reais)
     │   ├── opencv_test.dart     tiles e inpaint (só com DARTCV_LIB_PATH)
@@ -193,7 +206,7 @@ Diagnóstico com páginas reais: `app/tool/grupos.dart` (como as falas são agru
 - **Teste no aparelho só pelo app de teste** `…tradutor_manga.teste` (build profile). Nunca instalar/desinstalar o pacote normal em teste: apaga os capítulos do usuário.
 - **Celular do usuário** (moto g75, USB) **só com aviso**: ele usa o aparelho. Peça antes de conectar/usar. Diagnóstico com dados reais: instalar o build *debug* por cima (mesma chave), ler com `adb shell run-as com.tradutormanga.tradutor_manga`, depois reinstalar o release.
 - **PC tem 6 GB de RAM**: emulador + Gradle juntos derrubam o emulador. Compilar primeiro, ligar o emulador depois.
-- **versionCode** sobe a cada release e é igual em todos os APKs (`force-version-code-ignoring-abi`); atual em `app/pubspec.yaml` (1.8.0+2800). A 1.0.0 distribuída usava 2001.
+- **versionCode** sobe a cada release e é igual em todos os APKs (`force-version-code-ignoring-abi`); atual em `app/pubspec.yaml` (1.9.0+2900). A 1.0.0 distribuída usava 2001.
 - APK assinado com a **chave de debug deste PC** (atualizações só instalam por cima se compiladas aqui).
 - `nucleo/` não pode importar Flutter (`dart:ui`), senão sai do isolate e dos testes do host.
 - Experimento com páginas reais do usuário: arquivos só no scratchpad/fora do git (nada de mangá real em fixtures).
@@ -202,6 +215,9 @@ Diagnóstico com páginas reais: `app/tool/grupos.dart` (como as falas são agru
 - Correção de bug = teste de regressão que **falha sem a correção** (conferir revertendo).
 - Chaves de API só em `flutter_secure_storage` (`Cofre`); nunca em `estado.json`, `tradutores.json`, `.cbz` ou git
   (teste "a chave não vai para nenhum arquivo" em `traducao_online_test.dart`).
+- Teste com HTTP de verdade (servidor no loopback) só com `test()`: o binding do `testWidgets` responde 400
+  a todo pedido HTTP do arquivo inteiro (`compartilhar_test.dart` fica sem widgets).
+- Mudou o formato do pacote (`tradutor.json`)? Suba `versaoPacote` (o app velho recusa com mensagem clara).
 - Motor de tradução novo: classe em `servicos/traducao/`, ficha em `motoresOnline`, caso em `criarMotorOnline`,
   teste com `MockClient`; erro de servidor sempre por `pedirJson` (mensagem legível + `status`).
 
@@ -216,4 +232,4 @@ Diagnóstico com páginas reais: `app/tool/grupos.dart` (como as falas são agru
 ## Estado do plano
 
 Fases (ver `implementation_plan.md`): 1 tradutores online (DeepL, Groq, Microsoft, Gemini, LibreTranslate + offline) · 2 texto fora de balão + reconstrução (PatchMatch, borrão guiado) · 3 pastas/favoritos/lixeira/seleção · 4 PDF/tar/tar.gz · 5 perfil e estatísticas · 6 senha · 7 compartilhar por pacote e link na Wi-Fi (7b: Magic Wormhole).
-Fases 1–6 feitas (app 1.4.0–1.8.0). **Próxima: fase 7 (compartilhar por pacote e link na Wi-Fi).**
+Fases 1–7 feitas (app 1.4.0–1.9.0). **Próxima: 7b (link pela internet com Magic Wormhole), se a Wi-Fi não bastar.**

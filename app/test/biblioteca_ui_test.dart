@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:tradutor_manga/dados/biblioteca.dart';
 import 'package:tradutor_manga/nucleo/motor.dart';
 import 'package:tradutor_manga/servicos/processador.dart';
+import 'package:tradutor_manga/ui/compartilhar.dart';
 import 'package:tradutor_manga/ui/inicio.dart';
 
 import 'fakes.dart';
@@ -126,5 +127,23 @@ void main() {
     await t.pumpAndSettle();
     expect(cap('Cap B'), findsOneWidget);
     expect(cap('Cap A'), findsNothing);
+  });
+
+  testWidgets('compartilhar oferece link, pacote e só traduzidas; receber explica link errado', (t) async {
+    await abrir(t);
+    await t.longPress(cap('Cap A'));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Compartilhar'));
+    await t.pumpAndSettle();
+    expect(find.text('Link na Wi-Fi'), findsOneWidget);
+    expect(find.text('Arquivo do app'), findsOneWidget);
+    expect(find.text('Só as páginas traduzidas'), findsOneWidget);
+
+    await t.pumpWidget(const SizedBox()); // fecha a folha aberta
+    await t.pumpWidget(MaterialApp(home: TelaReceber(proc: proc)));
+    await t.enterText(find.byKey(const ValueKey('campo-link')), 'oi tudo bem');
+    await t.tap(find.text('Buscar'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Cole o link'), findsOneWidget);
   });
 }

@@ -16,11 +16,14 @@ import 'package:path_provider/path_provider.dart';
 
 import '../dados/biblioteca.dart';
 import '../dados/indice.dart';
+import '../dados/pacote.dart';
 import '../dados/perfil.dart';
 import '../dados/preferencias.dart';
 import '../nucleo/modelos.dart';
 import '../nucleo/motor.dart';
 import '../nucleo/texto.dart';
+import 'compartilhar/cliente.dart';
+import 'compartilhar/servidor.dart';
 import 'ocr.dart';
 import 'render.dart';
 import 'trabalhador.dart';
@@ -118,7 +121,7 @@ class Processador extends ChangeNotifier {
 
   Future<void> iniciar() async {
     final dados = await ambiente.pastaDados();
-    bib = Biblioteca(Directory('${dados.path}/biblioteca'));
+    bib = Biblioteca(Directory('${dados.path}/biblioteca'))..limparRestos();
     cacheTrad = CacheTraducao(File('${dados.path}/cache_traducao.jsonl'));
     prefs = ambiente.criarPreferencias(dados);
     perfil = Perfil(dados, agora: ambiente.agora);
@@ -236,8 +239,8 @@ class Processador extends ChangeNotifier {
   }
 
   /// .zip da pasta (subpastas, um .cbz por capítulo).
-  Future<File> exportarPasta(String id) async {
-    final f = await bib.exportarZipPasta(id, await ambiente.pastaTemporaria());
+  Future<File> exportarPasta(String id, {bool pacote = false}) async {
+    final f = await bib.exportarZipPasta(id, await ambiente.pastaTemporaria(), pacote: pacote);
     for (final n in bib.indice.capitulosEm(id)) {
       eventos.registrar('compartilhado', n);
     }
@@ -430,8 +433,77 @@ class Processador extends ChangeNotifier {
 
   double? get msPorPagina => tempos.isEmpty ? null : tempos.reduce((a, b) => a + b) / tempos.length;
 
-  Future<File> exportar(Capitulo c) async {
-    final f = await bib.exportarCbz(c, await ambiente.pastaTemporaria());
+  /// Importa um pacote do app (.cbz) ou .zip de pacotes; o que ficou com
+  /// páginas por traduzir entra na fila.
+  Future<ResultadoImportacao> receberPacote(String caminho) async {
+    final r = await importarPacote(bib, caminho, podeSubstituir: _podeSubstituir);
+    _depoisDeReceber(r);
+    return r;
+  }
+
+  bool _podeSubstituir(Capitulo c) => !c.ativo && atual?.nome != c.nome;
+
+  void _depoisDeReceber(ResultadoImportacao r) {
+    for (final n in [...r.novos, ...r.atualizados]) {
+      _vistas.remove(n);
+      final c = bib.capitulo(n);
+      if (c != null && c.paginas.values.contains('pendente') && !bib.indice.naLixeira(n)) enfileirar(c);
+    }
+    notifyListeners();
+  }
+
+  /// Recebe pelo link de outro aparelho: baixa só o que é novo ou mais
+  /// recente ([plano] já calculado por [planejar]) e aplica a lixeira de lá.
+  /// [progresso]: (capítulo, índice, total, fração do download).
+  Future<ResultadoImportacao> sincronizar(Uri link, PlanoSincronia plano,
+      {ClienteCompartilhar? cliente,
+      void Function(String nome, int i, int total, double? fracao)? progresso,
+      bool Function()? cancelado}) async {
+    final cli = cliente ?? ClienteCompartilhar();
+    final r = ResultadoImportacao();
+    final tmp = (await ambiente.pastaTemporaria()).createTempSync('receber_');
+    try {
+      final lista = plano.baixar;
+      for (final (i, c) in lista.indexed) {
+        if (cancelado?.call() ?? false) break;
+        final f = File('${tmp.path}/${c.id}.cbz');
+        progresso?.call(c.nome, i, lista.length, 0);
+        try {
+          await cli.baixar(link, c.id, f,
+              cancelado: cancelado, progresso: (n, t) => progresso?.call(c.nome, i, lista.length, t == null ? null : n / t));
+        } on ErroCompartilhar catch (e) {
+          if (cancelado?.call() ?? false) break;
+          r.ignorados.add('${c.nome}: ${e.mensagem}');
+          if (e.mensagem.startsWith('Não consegui conectar')) break;
+          continue;
+        }
+        final parcial = await importarPacote(bib, f.path, podeSubstituir: _podeSubstituir);
+        r.somar(parcial);
+        _depoisDeReceber(parcial);
+        f.deleteSync();
+      }
+      if (!(cancelado?.call() ?? false) && plano.paraLixeira.isNotEmpty) paraLixeira(capitulos: plano.paraLixeira);
+    } finally {
+      tmp.deleteSync(recursive: true);
+      if (cliente == null) cli.fechar();
+    }
+    notifyListeners();
+    return r;
+  }
+
+  /// Servidor do link na Wi-Fi para [escopo] (a tela inicia e para).
+  Future<ServidorCompartilhar> servidor(Escopo escopo, String titulo) async {
+    final s = ServidorCompartilhar(bib, await ambiente.pastaTemporaria(), escopo, titulo: titulo);
+    for (final c in s.capitulos()) {
+      eventos.registrar('compartilhado', c.nome);
+    }
+    return s;
+  }
+
+  /// .cbz do capítulo: [pacote] = do app (originais e tradutor.json junto).
+  Future<File> exportar(Capitulo c, {bool pacote = false}) async {
+    final tmp = await ambiente.pastaTemporaria();
+    final f = pacote ? await exportarPacote(bib, c, tmp) : await bib.exportarCbz(c, tmp);
     eventos.registrar('compartilhado', c.nome);
     return f;
   }

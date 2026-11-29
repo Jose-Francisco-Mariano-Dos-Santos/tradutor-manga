@@ -24,6 +24,14 @@ Para compartilhar: mande o APK por Google Drive (link) ou como **Documento** no
 WhatsApp/Telegram. Versões novas instalam por cima e mantêm os capítulos
 (desde que compiladas com a mesma chave de assinatura — ver abaixo).
 
+### Passar capítulos para outra pessoa (ou outro aparelho)
+- **Mesma Wi-Fi:** segure o dedo nos capítulos › compartilhar › **Link na Wi-Fi**.
+  No outro celular: menu › **Receber por link** e leia o QR. No PC: abra o link no
+  navegador ou rode `curl -OJ http://192.168.x.x:porta/c/<token>`. O link vale
+  enquanto a tela dele estiver aberta.
+- **Por arquivo:** compartilhar › **Arquivo do app** (.cbz que o outro app importa
+  pronto pelo "Novo capítulo") ou **Só as páginas traduzidas** (para qualquer leitor).
+
 ## Desenvolvimento
 
 Pré-requisitos: Flutter (stable), Android SDK, Python 3 com `numpy` e `Pillow`.
