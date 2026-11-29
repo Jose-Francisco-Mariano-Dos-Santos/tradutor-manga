@@ -157,4 +157,19 @@ void main() {
     expect(File(f.path).lengthSync(), greaterThan(0));
     amb.apagar();
   });
+
+  test('refazer no fim do capítulo: as páginas voltam para a fila (não fica "pronto" com pendentes)', () async {
+    final (p, amb, cap) = await preparar(paginas: 3, trilhas: 1);
+    var vezes = 0;
+    // a janela: todas as páginas já saíram, o capítulo ainda está fechando
+    amb.ocr.aoFechar = () async {
+      if (vezes++ == 0) p.refazer(cap, tudo: true);
+    };
+    p.enfileirar(cap);
+    await p.ocioso();
+    expect(cap.paginas.values.toSet(), {'ok'});
+    expect(cap.status, 'pronto');
+    expect(cap.versao.values.toSet(), {2}); // cada página feita 2 vezes
+    amb.apagar();
+  });
 }

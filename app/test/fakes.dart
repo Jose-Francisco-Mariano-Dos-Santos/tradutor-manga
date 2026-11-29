@@ -72,8 +72,11 @@ class OcrFalso implements Ocr {
     return linhas;
   }
 
+  /// Chamado ao fechar o OCR (fim do capítulo): permite agir nessa janela.
+  Future<void> Function()? aoFechar;
+
   @override
-  Future<void> fechar() async {}
+  Future<void> fechar() async => aoFechar?.call();
 }
 
 class ModelosFalsos implements GerenciadorModelos {
