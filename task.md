@@ -1,24 +1,16 @@
-# Fase 7 — Compartilhar por pacote e link na Wi-Fi (checklist) — implementada (app 1.9.0)
+# Fase 8 — Logo e visual (checklist) — implementada (app 2.0.0)
 
-- [x] No celular: teste de integração da 1.8.0 no app de teste (passou)
-- [x] `Capitulo.id/modificado` + migração dos capítulos antigos
-- [x] `lib/dados/pacote.dart` — exportar/importar pacote (.cbz com tradutor.json, originais, OCR)
-- [x] `biblioteca.dart`/`indice.dart` — zip de pasta em pacote, substituir, garantirCaminho, importar desvia
-- [x] `servicos/compartilhar/servidor.dart` e `cliente.dart`
-- [x] `processador.dart` — receberPacote, sincronizar
-- [x] `ui/compartilhar.dart` (TelaLink, TelaReceber) + `inicio.dart`
-- [x] `qr_flutter`, `mobile_scanner` (unbundled), câmera, R8
-- [x] `test/compartilhar_test.dart`
-- [x] testar.sh, release (R8), docs, commit + tag v1.9.0 (integração no celular: 4/4, link pelo IP da Wi-Fi)
-- [ ] No celular: link entre o app e o navegador do PC, `curl -OJ`
+- [x] `scripts/gerar_icone.py` — livro com 3 folhas (あ 한 中), adaptável + PNGs + monocromático
+- [x] `ui/logo.dart` — folhas passando, fecha em "A"; abertura, biblioteca vazia, Sobre
+- [x] `dados/aparencia.dart` + `ui/tema.dart` — presets e personalização (destaque, fundo, cantos, texto)
+- [x] `ui/aparencia.dart` — tela de temas com pré-visualização
+- [x] Trocar cores fixas por cores do tema em todas as telas
+- [x] Biblioteca em grade e lista (lembrada), selos de estado, progresso na capa
+- [x] Navegação embaixo (Biblioteca, Favoritos, Perfil, Ajustes); menu ⋮ enxuto
+- [x] "Novo capítulo" em passos; biblioteca vazia com ações
+- [x] Leitor: tela cheia ao tocar, "página X de Y"; Ajustes em seções
+- [x] `test/aparencia_test.dart` (contraste AA dos presets) + testes atuais passando
+- [x] testar.sh, release (R8), integração no app de teste (4/4), docs, commit + tag v2.0.0
 
-# Fase 6 — Senha do app (checklist) — concluída (app 1.8.0)
-
-- [x] `lib/dados/seguranca.dart` — PBKDF2-SHA256 + sal no cofre, espera crescente após 5 erros (persistente)
-- [x] `lib/servicos/bloqueio.dart` — ao abrir / ao voltar após N min, semBloquear (seletor, compartilhar), biometria, FLAG_SECURE
-- [x] `lib/ui/bloqueio.dart` — Porteiro por cima de todas as telas (Overlay próprio), TelaBloqueio
-- [x] Configurações: criar (aviso de esquecer), trocar, tirar, minutos, digital, esconder nos recentes
-- [x] Android: FlutterFragmentActivity, temas AppCompat, canal tradutor/janela
-- [x] Testes (`seguranca_test.dart`, 9) — o da tela achou o defeito do Overlay (falha sem a correção)
-- [x] testar.sh, release, docs, commit + tag
-- [ ] No celular: digital, FLAG_SECURE e o tema AppCompat (precisa de licença para usar o aparelho)
+# Fase 7 — Compartilhar por pacote e link na Wi-Fi — concluída (app 1.9.0)
+Itens em `implementation_plan.md` (fase 7). Pendente: QR com a câmera e dois aparelhos de verdade.

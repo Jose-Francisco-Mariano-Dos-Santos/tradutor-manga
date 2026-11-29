@@ -14,6 +14,7 @@ import '../servicos/bloqueio.dart';
 import '../servicos/compartilhar/cliente.dart';
 import '../servicos/compartilhar/servidor.dart';
 import '../servicos/processador.dart';
+import 'tema.dart';
 
 class TelaLink extends StatefulWidget {
   final Escopo escopo;
@@ -75,7 +76,7 @@ class _TelaLinkState extends State<TelaLink> {
         Text('$n capítulo${n == 1 ? '' : 's'}', style: estilo.bodySmall),
         const SizedBox(height: 16),
         if (_erro != null)
-          Text(_erro!, style: const TextStyle(color: Colors.redAccent))
+          Text(_erro!, style: TextStyle(color: context.cores.error))
         else if (s == null)
           const Center(child: CircularProgressIndicator())
         else if (!s.ativo) ...[
@@ -263,7 +264,7 @@ class _TelaReceberState extends State<TelaReceber> {
         ]),
         if (_erro != null) ...[
           const SizedBox(height: 12),
-          Text(_erro!, style: const TextStyle(color: Colors.redAccent)),
+          Text(_erro!, style: TextStyle(color: context.cores.error)),
         ],
         if (_etapa != null) ...[
           const SizedBox(height: 16),

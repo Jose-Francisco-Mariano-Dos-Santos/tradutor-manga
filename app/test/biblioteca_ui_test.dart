@@ -48,7 +48,7 @@ void main() {
     expect(cap('Cap A'), findsNothing);
     expect(cap('Cap B'), findsNothing);
     expect(proc.bib.indice.lixeira.toSet(), {'Cap A', 'Cap B'});
-    expect(find.text('Tradutor de Mangá'), findsOneWidget); // saiu do modo seleção
+    expect(find.text('Biblioteca'), findsOneWidget); // saiu do modo seleção
 
     // lixeira: restaurar
     await t.tap(find.byTooltip('Mais'));
@@ -110,7 +110,8 @@ void main() {
     expect(proc.bib.indice.favorito('Cap B'), isTrue);
     await t.tap(find.byTooltip('Cancelar seleção'));
     await t.pumpAndSettle();
-    await t.tap(find.byTooltip('Favoritos'));
+    // aba Favoritos
+    await t.pumpWidget(MaterialApp(home: Inicio(proc: proc, somenteFavoritos: true)));
     await t.pumpAndSettle();
     expect(cap('Cap B'), findsOneWidget);
     expect(cap('Cap A'), findsNothing);

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12+: a abertura do sistema usa estas cores e o ícone do livro -->
+    <style name="LaunchTheme" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@drawable/launch_background</item>
+        <item name="android:windowSplashScreenBackground">@color/fundo_abertura</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_frente</item>
+    </style>
+    <style name="NormalTheme" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@color/fundo_abertura</item>
+    </style>
+</resources>

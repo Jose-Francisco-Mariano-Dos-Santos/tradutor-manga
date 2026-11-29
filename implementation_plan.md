@@ -208,6 +208,83 @@ próprio celular). HTTP sem TLS: só a mesma rede alcança, o token protege; avi
 
 Aviso: compartilhar mangá traduzido entre pessoas envolve direitos autorais; o app só move arquivos que o usuário já tem (sem catálogo público).
 
+## Fase 8 — Logo e visual (temas, grade/lista, navegação) — ✅ FEITA (app 2.0.0, 2026-11-29)
+
+Como ficou: logo em `scripts/gerar_icone.py` (gera vetores, PNGs e `docs/logo.*`); `dados/aparencia.dart`,
+`ui/{tema,casa,logo,aparencia}.dart`, `ui/biblioteca/grade.dart`. Mudanças em relação ao plano: "Novo
+capítulo" não ficou em passos, e sim com o essencial em cima e "Mais opções" recolhido (menos toques). A cor
+do papel de parede (Android 12) ficou de fora para não adicionar uma dependência. Logo e "Sobre" usam as
+licenças do Flutter (showLicensePage).
+
+**Princípios (pesquisa 2026-11: Material 3, guias de navegação do Android, leitores como Mihon/Yōkai/Kahon):**
+1. *A capa é o conteúdo*: a grade mostra as páginas, não cartões; texto só nome + 1 linha de estado.
+2. *Uma ação principal por tela* (botão grande "Adicionar"); o resto em menus/folhas (divulgação progressiva:
+   opções avançadas aparecem quando fazem sentido, ex.: "Personalizar" dentro de Aparência).
+3. *Navegação de 3–5 destinos iguais embaixo*, com rótulo e ícone único (guia do Android).
+4. *Estado vazio ensina*: diz o que fazer e oferece o botão para fazer.
+5. *Leitor some*: barras escondidas ao ler (como o Kahon), um toque traz de volta.
+6. *Cor com função*: superfícies tonais do Material 3; destaque só no que é tocável ou importa; contraste AA.
+7. *Menos texto, verbos claros*: botões dizem a ação ("Traduzir", "Receber"), avisos trazem a solução.
+
+Pedido do usuário (2026-11-29): logo de **livro abrindo com 3 folhas, cada uma com um símbolo comum
+de uma língua**; biblioteca em **grade e em lista** (a pessoa escolhe); **vários temas prontos** e
+personalização até certo ponto.
+
+**Logo**
+- Livro aberto visto de frente, 3 folhas em leque saindo da lombada; em cada folha um símbolo:
+  **あ** (japonês), **한** (coreano), **中** (chinês); fundo escuro com a cor de destaque do tema padrão.
+  Letras convertidas em contorno (fontTools + Noto Sans CJK, licença OFL) — o ícone não depende de fonte.
+- Ícone adaptável do Android (`mipmap-anydpi-v26`: frente em vetor + fundo) + PNGs para Android 7
+  (mdpi…xxxhdpi) + ícone monocromático (Android 13, "ícones temáticos"). Gerados por um script
+  (`scripts/gerar_icone.py`), não à mão.
+- **Animação no app** (`ui/logo.dart`, CustomPainter): as 3 folhas passam uma a uma (あ → 한 → 中) e
+  o livro fecha mostrando **A** (a tradução). Aparece na abertura do app enquanto a biblioteca carrega,
+  na biblioteca vazia e em "Sobre". Respeita "remover animações" do Android.
+
+**Temas** (`dados/aparencia.dart` + `ui/tema.dart`, salvo em `aparencia.json`)
+- Presets: Escuro + rosa (atual), Escuro + roxo, Azul + branco (claro), Escuro + branco (monocromático),
+  Laranja + preto/cinza, Verde + escuro, AMOLED (preto puro, economiza bateria). Cada um = fundo,
+  superfície, destaque, claro/escuro.
+- Personalizar (por cima do preset): **cor de destaque** (paleta de 12 + "a do papel de parede" no
+  Android 12+), **fundo** (claro / escuro / preto puro / seguir o celular), **cantos** (retos/arredondados)
+  e **tamanho do texto da interface** (90–130%). Pré-visualização ao vivo; botão "voltar ao preset".
+- Tudo derivado de um `ColorScheme` (Material 3): nenhuma cor fixa espalhada pelas telas (as cores fixas
+  de hoje — amber, redAccent, 0xFF111111 — viram cores do tema: aviso, erro, fundo).
+
+**Biblioteca** (`ui/inicio.dart`, partes novas em `ui/biblioteca/`)
+- **Grade** (capas 2/3/4 por linha conforme a largura) e **lista** (miniatura maior); botão na barra
+  alterna e o app lembra. Na capa: barra de progresso da tradução, selo de estado (traduzindo, falha,
+  alerta), estrela de favorito; pasta = capa com a cor da pasta e a contagem.
+- **Navegação embaixo** (NavigationBar): Biblioteca · Favoritos · Perfil · Ajustes. O menu ⋮ fica só com
+  o que é da pasta (nova pasta, ordenar, compartilhar por link, receber, lixeira, apagar todos).
+- Biblioteca vazia: logo animado + "Adicionar capítulo" + "Receber de outro aparelho" + formatos aceitos.
+- "Novo capítulo" em passos claros (1. idiomas  2. tradutor e estilo  3. escolher arquivos), com ícones
+  e o resumo do que foi escolhido; mantém a última configuração.
+
+**Leitor e outras telas**
+- Leitor: toque na página esconde/mostra as barras (tela cheia), indicador "página 3 de 20", barra de
+  progresso fina; o resto igual.
+- Ajustes em seções com ícones (Aparência nova no topo, Tradutor, Idiomas, Senha, Armazenamento, Sobre).
+- Textos e botões revisados para dizer o que fazem (ex.: "Compartilhar" → folha com as 3 opções já
+  explicadas; avisos com ação).
+
+**Arquivos**
+- `[NEW] scripts/gerar_icone.py` — desenha o ícone (SVG + PNGs + vetor do Android) a partir das fontes Noto
+- `[NEW/MODIFY] app/android/app/src/main/res/mipmap-*/ic_launcher*.png`, `mipmap-anydpi-v26/ic_launcher.xml`,
+  `drawable/ic_launcher_foreground.xml`, `ic_launcher_monochrome.xml`, `values/cores_icone.xml`
+- `[NEW] app/assets/logo/logo.svg` (para README e "Sobre")
+- `[NEW] app/lib/dados/aparencia.dart` — Aparencia (preset, destaque, fundo, cantos, escala, grade/lista), presets
+- `[NEW] app/lib/ui/tema.dart` — Aparencia → ThemeData; `[NEW] app/lib/ui/aparencia.dart` — tela de temas
+- `[NEW] app/lib/ui/logo.dart` — logo animado; `[NEW] app/lib/ui/biblioteca/grade.dart` — itens em grade e lista
+- `[MODIFY] app/lib/main.dart` (tema, navegação, abertura), `ui/inicio.dart`, `ui/leitor.dart`, `ui/config.dart`,
+  `ui/perfil.dart`, `ui/compartilhar.dart`, `ui/biblioteca/*.dart` (cores do tema)
+- `[NEW] app/test/aparencia_test.dart` — presets/salvar/carregar, contraste mínimo (WCAG AA) de todo preset e
+  de toda cor de destaque, grade ↔ lista lembrada, navegação; os testes de tela atuais continuam passando
+- Docs: CLAUDE.md (árvore + regra "cores só do tema"), CHANGELOG, README (logo), versão 2.0.0
+
+**Fora desta fase:** escolher uma fonte para a interface (fica a do sistema); ícone animado na tela de
+abertura do Android 12 (o sistema só aceita vetor animado; fica a animação dentro do app).
+
 ---
 
 ## Decisões (2026-11-29)

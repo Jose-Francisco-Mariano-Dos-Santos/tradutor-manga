@@ -398,13 +398,19 @@ class Biblioteca {
     final dentro = indice.capitulosEm(p.id).toSet();
     final caps = ordenarCapitulos([for (final c in visiveis()) if (dentro.contains(c.nome)) c], ordem);
     for (final c in caps) {
-      if (c.chaves.isEmpty) continue;
-      final k = c.chaves.first;
-      final t = c.arquivosTraduzidos(k).firstOrNull;
-      if (t != null && t.existsSync()) return t;
-      if (c.orig(k).existsSync()) return c.orig(k);
+      final f = capaDoCapitulo(c);
+      if (f != null) return f;
     }
     return null;
+  }
+
+  /// 1ª página do capítulo (traduzida, se já houver); null = sem páginas.
+  File? capaDoCapitulo(Capitulo c) {
+    if (c.chaves.isEmpty) return null;
+    final k = c.chaves.first;
+    final t = c.arquivosTraduzidos(k).firstOrNull;
+    if (t != null && t.existsSync()) return t;
+    return c.orig(k).existsSync() ? c.orig(k) : null;
   }
 
   /// Imagem escolhida como capa ([bytes] null = volta para a automática).

@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -6,17 +7,63 @@ import '../dados/indice.dart';
 import '../nucleo/texto.dart';
 import '../servicos/bloqueio.dart';
 import '../servicos/processador.dart';
+import 'tema.dart';
 
 const rotulos = {
   'falha_ocr': 'falha na leitura',
   'falha_traducao': 'falha na tradução (mostrando o original)',
 };
 
-class Leitor extends StatelessWidget {
+/// Leitor: páginas uma embaixo da outra. Tocar na página esconde/mostra as
+/// barras (tela cheia); embaixo, "página X de Y".
+class Leitor extends StatefulWidget {
   final String nome;
   const Leitor(this.nome, {super.key});
+  @override
+  State<Leitor> createState() => _LeitorState();
+}
+
+class _LeitorState extends State<Leitor> {
+  String get nome => widget.nome;
+  final _rolagem = ScrollController();
+  var _barras = true;
+  var _pagina = 1;
 
   Capitulo? _cap() => processador.bib.capitulo(nome);
+
+  @override
+  void initState() {
+    super.initState();
+    _rolagem.addListener(_atualizarPagina);
+  }
+
+  @override
+  void dispose() {
+    _rolagem.dispose();
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    super.dispose();
+  }
+
+  void _alternarBarras() {
+    setState(() => _barras = !_barras);
+    SystemChrome.setEnabledSystemUIMode(_barras ? SystemUiMode.edgeToEdge : SystemUiMode.immersiveSticky);
+  }
+
+  /// Página no terço de cima da tela, pelas alturas conhecidas (dims).
+  void _atualizarPagina() {
+    final c = _cap();
+    if (c == null || !_rolagem.hasClients) return;
+    final larg = MediaQuery.sizeOf(context).width;
+    final alvo = _rolagem.offset + _rolagem.position.viewportDimension / 3;
+    var y = 0.0, n = 1;
+    for (final (j, k) in c.chaves.indexed) {
+      final d = c.dims[k];
+      y += d == null ? larg * 1.4 : larg * d[1] / d[0];
+      n = j + 1;
+      if (y > alvo) break;
+    }
+    if (n != _pagina) setState(() => _pagina = n);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -30,78 +77,115 @@ class Leitor extends StatelessWidget {
         final todos = processador.bib.ordenados(pasta: processador.bib.indice.pastaDe(nome));
         final i = todos.indexWhere((x) => x.nome == nome);
         final ms = processador.msPorPagina;
+        final barra = AppBar(
+          title: Text(c.nome, overflow: TextOverflow.ellipsis),
+          backgroundColor: context.cores.surface.withValues(alpha: .92),
+          bottom: c.ativo
+              ? PreferredSize(
+                  preferredSize: const Size.fromHeight(4),
+                  child: LinearProgressIndicator(value: ks.isEmpty ? null : c.feitas / ks.length))
+              : null,
+          actions: [
+            PopupMenuButton<String>(
+              tooltip: 'Mais',
+              onSelected: (a) => _acao(context, c, a),
+              itemBuilder: (_) => [
+                if (!c.ativo && c.falhas > 0) const PopupMenuItem(value: 'falhas', child: Text('Tentar de novo as falhas')),
+                if (!c.ativo) const PopupMenuItem(value: 'tudo', child: Text('Refazer o capítulo todo')),
+                if (!c.ativo) const PopupMenuItem(value: 'ordem', child: Text('Ordem das páginas…')),
+                if (!c.ativo) const PopupMenuItem(value: 'idioma', child: Text('Idioma original…')),
+                const PopupMenuItem(value: 'cbz', child: Text('Exportar .cbz')),
+                const PopupMenuItem(value: 'apagar', child: Text('Apagar capítulo')),
+              ],
+            ),
+          ],
+        );
+        final topo = MediaQuery.paddingOf(context).top + kToolbarHeight + (c.ativo ? 4 : 0);
         return Scaffold(
-          appBar: AppBar(
-            title: Text(c.nome, overflow: TextOverflow.ellipsis),
-            bottom: c.ativo
-                ? PreferredSize(
-                    preferredSize: const Size.fromHeight(4),
-                    child: LinearProgressIndicator(value: ks.isEmpty ? null : c.feitas / ks.length))
-                : null,
-            actions: [
-              PopupMenuButton<String>(
-                onSelected: (a) => _acao(context, c, a),
-                itemBuilder: (_) => [
-                  if (!c.ativo && c.falhas > 0) const PopupMenuItem(value: 'falhas', child: Text('Tentar de novo as falhas')),
-                  if (!c.ativo) const PopupMenuItem(value: 'tudo', child: Text('Refazer o capítulo todo')),
-                  if (!c.ativo) const PopupMenuItem(value: 'ordem', child: Text('Ordem das páginas…')),
-                  if (!c.ativo) const PopupMenuItem(value: 'idioma', child: Text('Idioma original…')),
-                  const PopupMenuItem(value: 'cbz', child: Text('Exportar .cbz')),
-                  const PopupMenuItem(value: 'apagar', child: Text('Apagar capítulo')),
+          body: Stack(children: [
+            GestureDetector(
+              onTap: _alternarBarras,
+              child: CustomScrollView(
+                controller: _rolagem,
+                slivers: [
+                  SliverToBoxAdapter(child: SizedBox(height: _barras ? topo : 0)),
+                  if (c.alerta.isNotEmpty)
+                    SliverToBoxAdapter(
+                      child: Card(
+                        key: const ValueKey('alerta'),
+                        margin: const EdgeInsets.all(8),
+                        color: context.extras.aviso.withValues(alpha: .15),
+                        child: ListTile(
+                          leading: Icon(Icons.warning_amber, color: context.extras.aviso),
+                          title: Text(c.alerta),
+                        ),
+                      ),
+                    ),
+                  if (c.ativo)
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.all(10),
+                        child: Text(
+                            'Traduzindo: ${c.feitas}/${ks.length} prontas'
+                            '${ms == null ? '' : ' · ${(ms / 1000).toStringAsFixed(1)} s por página'}. '
+                            'Pode ler enquanto termina.',
+                            style: TextStyle(color: context.extras.aviso)),
+                      ),
+                    ),
+                  SliverList.builder(
+                    itemCount: ks.length,
+                    itemBuilder: (context, j) => _Pagina(c, ks[j]),
+                  ),
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 16, 12, 48),
+                      child: Row(children: [
+                        if (i > 0)
+                          OutlinedButton.icon(
+                              onPressed: () => Navigator.pushReplacement(
+                                  context, MaterialPageRoute(builder: (_) => Leitor(todos[i - 1].nome))),
+                              icon: const Icon(Icons.chevron_left),
+                              label: const Text('Anterior')),
+                        const Spacer(),
+                        if (i >= 0 && i < todos.length - 1)
+                          FilledButton.icon(
+                              onPressed: () => Navigator.pushReplacement(
+                                  context, MaterialPageRoute(builder: (_) => Leitor(todos[i + 1].nome))),
+                              icon: const Icon(Icons.chevron_right),
+                              label: const Text('Próximo')),
+                      ]),
+                    ),
+                  ),
                 ],
               ),
-            ],
-          ),
-          body: CustomScrollView(
-            slivers: [
-              if (c.alerta.isNotEmpty)
-                SliverToBoxAdapter(
-                  child: Card(
-                    key: const ValueKey('alerta'),
-                    color: const Color(0xFF3A2A10),
-                    child: ListTile(
-                      leading: const Icon(Icons.warning_amber, color: Colors.amber),
-                      title: Text(c.alerta),
+            ),
+            // barra de cima: desliza para fora em tela cheia
+            AnimatedSlide(
+              offset: _barras ? Offset.zero : const Offset(0, -1),
+              duration: const Duration(milliseconds: 200),
+              child: SizedBox(height: topo, child: barra),
+            ),
+            // página X de Y
+            if (ks.isNotEmpty)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 16,
+                child: IgnorePointer(
+                  child: AnimatedOpacity(
+                    opacity: _barras ? 1 : 0,
+                    duration: const Duration(milliseconds: 200),
+                    child: Center(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        decoration: BoxDecoration(color: Colors.black.withValues(alpha: .65), borderRadius: BorderRadius.circular(20)),
+                        child: Text('Página $_pagina de ${ks.length}', style: const TextStyle(color: Colors.white, fontSize: 13)),
+                      ),
                     ),
                   ),
                 ),
-              if (c.ativo)
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.all(10),
-                    child: Text(
-                        'Traduzindo: ${c.feitas}/${ks.length} prontas'
-                        '${ms == null ? '' : ' · ${(ms / 1000).toStringAsFixed(1)} s por página'}. '
-                        'Pode ler enquanto termina.',
-                        style: const TextStyle(color: Colors.amber)),
-                  ),
-                ),
-              SliverList.builder(
-                itemCount: ks.length,
-                itemBuilder: (context, j) => _Pagina(c, ks[j]),
               ),
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Row(children: [
-                    if (i > 0)
-                      TextButton.icon(
-                          onPressed: () => Navigator.pushReplacement(
-                              context, MaterialPageRoute(builder: (_) => Leitor(todos[i - 1].nome))),
-                          icon: const Icon(Icons.chevron_left),
-                          label: const Text('Anterior')),
-                    const Spacer(),
-                    if (i >= 0 && i < todos.length - 1)
-                      TextButton.icon(
-                          onPressed: () => Navigator.pushReplacement(
-                              context, MaterialPageRoute(builder: (_) => Leitor(todos[i + 1].nome))),
-                          icon: const Icon(Icons.chevron_right),
-                          label: const Text('Próximo')),
-                  ]),
-                ),
-              ),
-            ],
-          ),
+          ]),
         );
       },
     );
@@ -215,10 +299,9 @@ class _Pagina extends StatelessWidget {
       children: [
         if (estado.startsWith('falha'))
           Container(
-            color: const Color(0xFF332211),
+            color: context.extras.aviso.withValues(alpha: .15),
             padding: const EdgeInsets.all(8),
-            child: Text('Página ${int.parse(k)}: ${rotulos[estado] ?? estado}',
-                style: const TextStyle(color: Colors.amber)),
+            child: Text('Página ${int.parse(k)}: ${rotulos[estado] ?? estado}', style: TextStyle(color: context.extras.aviso)),
           ),
         for (final f in arquivos)
           Image.file(

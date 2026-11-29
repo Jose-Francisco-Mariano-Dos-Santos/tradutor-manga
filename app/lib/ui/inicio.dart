@@ -12,12 +12,13 @@ import '../servicos/bloqueio.dart';
 import '../servicos/compartilhar/servidor.dart';
 import '../servicos/processador.dart';
 import '../servicos/traducao/motor.dart';
+import 'biblioteca/grade.dart';
 import 'biblioteca/lixeira.dart';
 import 'biblioteca/pasta.dart';
 import 'compartilhar.dart';
-import 'config.dart';
 import 'leitor.dart';
-import 'perfil.dart';
+import 'logo.dart';
+import 'tema.dart';
 
 const estilos = {'auto': 'Automático (igual ao original)', 'maiusculas': 'TUDO MAIÚSCULO', 'normal': 'Normal'};
 const modosSfx = {
@@ -26,13 +27,14 @@ const modosSfx = {
   'manter': 'Nunca mexer no desenho',
 };
 
-/// Biblioteca: pastas e capítulos da pasta [pasta] (null = início), busca,
-/// favoritos e seleção (segurar o dedo) para apagar, mover, favoritar e
-/// compartilhar sem abrir o capítulo.
+/// Biblioteca: pastas e capítulos da pasta [pasta] (null = início), em grade
+/// ou lista, busca e seleção (segurar o dedo) para apagar, mover, favoritar e
+/// compartilhar sem abrir o capítulo. [somenteFavoritos]: a aba Favoritos.
 class Inicio extends StatefulWidget {
   final String? pasta;
+  final bool somenteFavoritos;
   final Processador? proc; // injetável nos testes
-  const Inicio({super.key, this.pasta, this.proc});
+  const Inicio({super.key, this.pasta, this.proc, this.somenteFavoritos = false});
   @override
   State<Inicio> createState() => _InicioState();
 }
@@ -40,8 +42,9 @@ class Inicio extends StatefulWidget {
 class _InicioState extends State<Inicio> {
   Processador get p => widget.proc ?? processador;
   final _selCaps = <String>{}, _selPastas = <String>{};
-  bool _buscando = false, _soFavoritos = false;
+  bool _buscando = false;
   String _busca = '';
+  bool get _soFavoritos => widget.somenteFavoritos;
 
   bool get _selecionando => _selCaps.isNotEmpty || _selPastas.isNotEmpty;
 
@@ -58,8 +61,11 @@ class _InicioState extends State<Inicio> {
     final q = _busca.trim().toLowerCase();
     if (q.isNotEmpty) {
       return (
-        [for (final x in i.pastas.values) if (x.nome.toLowerCase().contains(q)) x],
-        [for (final c in p.bib.ordenados(todas: true)) if (c.nome.toLowerCase().contains(q)) c],
+        [if (!_soFavoritos) for (final x in i.pastas.values) if (x.nome.toLowerCase().contains(q)) x],
+        [
+          for (final c in p.bib.ordenados(todas: true))
+            if (c.nome.toLowerCase().contains(q) && (!_soFavoritos || i.favorito(c.nome))) c
+        ],
       );
     }
     if (_soFavoritos) return (<Pasta>[], [for (final c in p.bib.ordenados(todas: true)) if (i.favorito(c.nome)) c]);
@@ -67,15 +73,20 @@ class _InicioState extends State<Inicio> {
     return (i.subpastas(widget.pasta), p.bib.ordenados(pasta: widget.pasta));
   }
 
+  void _abrirPasta(Pasta x) =>
+      Navigator.push(context, MaterialPageRoute(builder: (_) => Inicio(pasta: x.id, proc: widget.proc)));
+  void _abrirCapitulo(Capitulo c) => Navigator.push(context, MaterialPageRoute(builder: (_) => Leitor(c.nome)));
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: p,
+      listenable: Listenable.merge([p, aparencia]),
       builder: (context, _) {
         final (pastas, caps) = _itens();
         // seleção de algo que sumiu (apagado em outra tela) não conta
         _selCaps.retainWhere((n) => caps.any((c) => c.nome == n));
         _selPastas.retainWhere((id) => pastas.any((x) => x.id == id));
+        final vazio = pastas.isEmpty && caps.isEmpty;
         return PopScope(
           canPop: !_selecionando,
           onPopInvokedWithResult: (feito, _) {
@@ -83,73 +94,136 @@ class _InicioState extends State<Inicio> {
           },
           child: Scaffold(
             appBar: _selecionando ? _barraSelecao(pastas, caps) : _barra(),
-            floatingActionButton: _selecionando
+            floatingActionButton: _selecionando || _soFavoritos || (vazio && _busca.isEmpty)
                 ? null
                 : FloatingActionButton.extended(
                     onPressed: () => _novo(context),
                     icon: const Icon(Icons.add),
                     label: const Text('Novo capítulo'),
                   ),
-            body: ListView(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 96),
-              children: [
-                if (p.aviso != null)
-                  Card(child: ListTile(leading: const Icon(Icons.info_outline), title: Text(p.aviso!))),
-                if (pastas.isEmpty && caps.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.all(32),
-                    child: Text(
-                        _busca.isNotEmpty
-                            ? 'Nada com "$_busca".'
-                            : _soFavoritos
-                                ? 'Nenhum favorito ainda.\nSegure o dedo num capítulo e toque na estrela.'
-                                : widget.pasta != null
-                                    ? 'Pasta vazia.\nToque em "Novo capítulo" ou mova capítulos para cá.'
-                                    : 'Nenhum capítulo ainda.\nToque em "Novo capítulo" e escolha as páginas '
-                                        '(imagens, .zip, .cbz, .pdf, .epub ou .tar).',
-                        textAlign: TextAlign.center),
+            body: CustomScrollView(slivers: [
+              if (p.aviso != null)
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+                  sliver: SliverToBoxAdapter(
+                    child: Card(
+                      color: context.cores.surfaceContainerHigh,
+                      child: ListTile(leading: Icon(Icons.info_outline, color: context.cores.primary), title: Text(p.aviso!)),
+                    ),
                   ),
-                for (final x in pastas)
-                  _ItemPasta(p, x,
-                      selecionado: _selPastas.contains(x.id),
-                      selecionando: _selecionando,
-                      aoTocar: () => _selecionando
-                          ? _alternarPasta(x.id)
-                          : Navigator.push(context, MaterialPageRoute(builder: (_) => Inicio(pasta: x.id, proc: widget.proc))),
-                      aoSegurar: () => _alternarPasta(x.id)),
-                for (final c in caps)
-                  _ItemCapitulo(c,
-                      favorito: p.bib.indice.favorito(c.nome),
-                      selecionado: _selCaps.contains(c.nome),
-                      selecionando: _selecionando,
-                      aoTocar: () => _selecionando
-                          ? _alternarCap(c.nome)
-                          : Navigator.push(context, MaterialPageRoute(builder: (_) => Leitor(c.nome))),
-                      aoSegurar: () => _alternarCap(c.nome)),
-              ],
-            ),
+                ),
+              if (vazio)
+                SliverFillRemaining(hasScrollBody: false, child: _vazio())
+              else if (aparencia.atual.grade)
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 96),
+                  sliver: SliverGrid(
+                    gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                        maxCrossAxisExtent: 170, mainAxisSpacing: 14, crossAxisSpacing: 12, childAspectRatio: 0.54),
+                    delegate: SliverChildListDelegate([
+                      for (final x in pastas)
+                        CapaPasta(x, p.bib.capaDaPasta(x),
+                            capitulos: p.bib.indice.capitulosEm(x.id).length,
+                            subpastas: p.bib.indice.subpastas(x.id).length,
+                            selecionado: _selPastas.contains(x.id),
+                            selecionando: _selecionando,
+                            aoTocar: () => _selecionando ? _alternarPasta(x.id) : _abrirPasta(x),
+                            aoSegurar: () => _alternarPasta(x.id)),
+                      for (final c in caps)
+                        CapaCapitulo(c, p.bib.capaDoCapitulo(c),
+                            favorito: p.bib.indice.favorito(c.nome),
+                            selecionado: _selCaps.contains(c.nome),
+                            selecionando: _selecionando,
+                            aoTocar: () => _selecionando ? _alternarCap(c.nome) : _abrirCapitulo(c),
+                            aoSegurar: () => _alternarCap(c.nome)),
+                    ]),
+                  ),
+                )
+              else
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 96),
+                  sliver: SliverList.list(children: [
+                    for (final x in pastas)
+                      LinhaPasta(x, p.bib.capaDaPasta(x),
+                          capitulos: p.bib.indice.capitulosEm(x.id).length,
+                          subpastas: p.bib.indice.subpastas(x.id).length,
+                          selecionado: _selPastas.contains(x.id),
+                          selecionando: _selecionando,
+                          aoTocar: () => _selecionando ? _alternarPasta(x.id) : _abrirPasta(x),
+                          aoSegurar: () => _alternarPasta(x.id)),
+                    for (final c in caps)
+                      LinhaCapitulo(c, p.bib.capaDoCapitulo(c),
+                          favorito: p.bib.indice.favorito(c.nome),
+                          selecionado: _selCaps.contains(c.nome),
+                          selecionando: _selecionando,
+                          aoTocar: () => _selecionando ? _alternarCap(c.nome) : _abrirCapitulo(c),
+                          aoSegurar: () => _alternarCap(c.nome)),
+                  ]),
+                ),
+            ]),
           ),
         );
       },
     );
   }
 
+  /// Estado vazio que ensina: diz o que fazer e oferece o botão.
+  Widget _vazio() {
+    final apagada = widget.pasta != null && !p.bib.indice.pastas.containsKey(widget.pasta);
+    final (titulo, texto) = _busca.isNotEmpty
+        ? ('Nada encontrado', 'Nenhum capítulo ou pasta com "$_busca".')
+        : _soFavoritos
+            ? ('Nenhum favorito ainda', 'Segure o dedo num capítulo e toque na estrela.')
+            : apagada
+                ? ('Pasta apagada', 'Esta pasta foi para a lixeira.')
+                : widget.pasta != null
+                    ? ('Pasta vazia', 'Adicione um capítulo aqui ou mova capítulos para esta pasta.')
+                    : ('Sua biblioteca está vazia', 'Escolha as páginas de um capítulo (imagens, .zip, .cbz, .pdf, .epub '
+                        'ou .tar) e o app lê, apaga e traduz o texto.');
+    final inicio = _busca.isEmpty && !_soFavoritos && !apagada;
+    return Padding(
+      padding: const EdgeInsets.all(32),
+      child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+        if (inicio) const LogoAnimado(tamanho: 140) else Icon(_soFavoritos ? Icons.star_outline : Icons.search_off, size: 56),
+        const SizedBox(height: 20),
+        Text(titulo, style: context.textos.titleLarge, textAlign: TextAlign.center),
+        const SizedBox(height: 8),
+        Text(texto,
+            textAlign: TextAlign.center, style: context.textos.bodyMedium?.copyWith(color: context.cores.onSurface.withValues(alpha: .7))),
+        if (inicio) ...[
+          const SizedBox(height: 24),
+          FilledButton.icon(onPressed: () => _novo(context), icon: const Icon(Icons.add), label: const Text('Adicionar capítulo')),
+          if (widget.pasta == null) ...[
+            const SizedBox(height: 8),
+            TextButton.icon(
+              onPressed: () => _acao('receber'),
+              icon: const Icon(Icons.wifi),
+              label: const Text('Receber de outro aparelho'),
+            ),
+          ],
+        ],
+      ]),
+    );
+  }
+
   PreferredSizeWidget _barra() {
     final caminho = p.bib.indice.caminho(widget.pasta);
+    final grade = aparencia.atual.grade;
     return AppBar(
       title: _buscando
           ? TextField(
               key: const ValueKey('busca'),
               autofocus: true,
-              decoration: const InputDecoration(hintText: 'Buscar capítulos e pastas', border: InputBorder.none),
+              decoration: const InputDecoration(
+                  hintText: 'Buscar capítulos e pastas', border: InputBorder.none, filled: false),
               onChanged: (v) => setState(() => _busca = v),
             )
           : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(_soFavoritos ? 'Favoritos' : (caminho.isEmpty ? 'Tradutor de Mangá' : caminho.last.nome),
+              Text(_soFavoritos ? 'Favoritos' : (caminho.isEmpty ? 'Biblioteca' : caminho.last.nome),
                   overflow: TextOverflow.ellipsis),
               if (caminho.isNotEmpty && !_soFavoritos)
                 Text(['Biblioteca', ...caminho.map((x) => x.nome)].join(' › '),
-                    style: Theme.of(context).textTheme.bodySmall, overflow: TextOverflow.ellipsis),
+                    style: context.textos.bodySmall, overflow: TextOverflow.ellipsis),
             ]),
       actions: [
         IconButton(
@@ -161,29 +235,38 @@ class _InicioState extends State<Inicio> {
           }),
         ),
         IconButton(
-          icon: Icon(_soFavoritos ? Icons.star : Icons.star_border),
-          tooltip: 'Favoritos',
-          onPressed: () => setState(() => _soFavoritos = !_soFavoritos),
+          icon: Icon(grade ? Icons.view_agenda_outlined : Icons.grid_view),
+          tooltip: grade ? 'Ver em lista' : 'Ver em grade',
+          onPressed: () => aparencia.mudar((a) => a.grade = !grade),
         ),
-        PopupMenuButton<String>(
-          tooltip: 'Mais',
-          onSelected: _acao,
-          itemBuilder: (_) => [
-            const PopupMenuItem(value: 'pasta', child: Text('Nova pasta')),
-            if (widget.pasta != null) const PopupMenuItem(value: 'editar', child: Text('Editar esta pasta')),
-            const PopupMenuItem(value: 'ordem', child: Text('Ordenar…')),
-            const PopupMenuItem(value: 'receber', child: Text('Receber por link')),
-            PopupMenuItem(
-                value: 'link', child: Text(widget.pasta == null ? 'Compartilhar tudo por link' : 'Compartilhar esta pasta por link')),
-            const PopupMenuItem(value: 'perfil', child: Text('Perfil e estatísticas')),
-            const PopupMenuItem(value: 'lixeira', child: Text('Lixeira')),
-            const PopupMenuItem(value: 'todos', child: Text('Apagar todos…')),
-            const PopupMenuItem(value: 'config', child: Text('Configurações')),
-          ],
-        ),
+        if (!_soFavoritos)
+          PopupMenuButton<String>(
+            tooltip: 'Mais',
+            onSelected: _acao,
+            itemBuilder: (_) => [
+              _item('pasta', Icons.create_new_folder_outlined, 'Nova pasta'),
+              if (widget.pasta != null) _item('editar', Icons.edit_outlined, 'Editar esta pasta'),
+              _item('ordem', Icons.sort, 'Ordenar…'),
+              const PopupMenuDivider(),
+              _item('receber', Icons.download_outlined, 'Receber por link'),
+              _item('link', Icons.wifi, widget.pasta == null ? 'Compartilhar tudo por link' : 'Compartilhar esta pasta por link'),
+              const PopupMenuDivider(),
+              _item('lixeira', Icons.delete_outline, 'Lixeira'),
+              _item('todos', Icons.delete_sweep_outlined, 'Apagar todos…'),
+            ],
+          ),
       ],
     );
   }
+
+  PopupMenuItem<String> _item(String v, IconData i, String t) =>
+      PopupMenuItem(
+          value: v,
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(i, size: 20),
+            const SizedBox(width: 12),
+            Flexible(child: Text(t, overflow: TextOverflow.ellipsis)),
+          ]));
 
   PreferredSizeWidget _barraSelecao(List<Pasta> pastas, List<Capitulo> caps) {
     final n = _selCaps.length + _selPastas.length;
@@ -347,8 +430,6 @@ class _InicioState extends State<Inicio> {
                     escopo: pasta == null ? const Escopo(tudo: true) : Escopo(pastas: {pasta}),
                     titulo: pasta == null ? 'Biblioteca' : p.bib.indice.pastas[pasta]!.nome,
                     proc: widget.proc)));
-      case 'perfil':
-        await Navigator.push(context, MaterialPageRoute(builder: (_) => TelaPerfil(proc: widget.proc)));
       case 'lixeira':
         await Navigator.push(context, MaterialPageRoute(builder: (_) => Lixeira(proc: widget.proc)));
       case 'todos':
@@ -360,8 +441,6 @@ class _InicioState extends State<Inicio> {
           return;
         }
         p.paraLixeira(capitulos: caps.map((c) => c.nome), pastas: pastas.map((x) => x.id));
-      case 'config':
-        await Navigator.push(context, MaterialPageRoute(builder: (_) => const Configuracoes()));
     }
   }
 
@@ -417,97 +496,6 @@ class _InicioState extends State<Inicio> {
   }
 }
 
-class _ItemPasta extends StatelessWidget {
-  final Processador p;
-  final Pasta x;
-  final bool selecionado, selecionando;
-  final VoidCallback aoTocar, aoSegurar;
-  const _ItemPasta(this.p, this.x,
-      {required this.selecionado, required this.selecionando, required this.aoTocar, required this.aoSegurar});
-
-  @override
-  Widget build(BuildContext context) {
-    final capa = p.bib.capaDaPasta(x);
-    final n = p.bib.indice.capitulosEm(x.id).length;
-    final sub = p.bib.indice.subpastas(x.id).length;
-    final icone = Icon(Icons.folder, color: Color(x.cor), size: 36);
-    return Card(
-      key: ValueKey('pasta-${x.id}'),
-      color: selecionado ? Theme.of(context).colorScheme.primaryContainer : null,
-      child: ListTile(
-        leading: selecionando
-            ? Icon(selecionado ? Icons.check_circle : Icons.radio_button_unchecked)
-            : Container(
-                width: 40,
-                height: 56,
-                decoration: BoxDecoration(border: Border(left: BorderSide(color: Color(x.cor), width: 4))),
-                child: capa == null
-                    ? icone
-                    : Image.file(capa, cacheWidth: 120, fit: BoxFit.cover, errorBuilder: (_, _, _) => icone),
-              ),
-        title: Text(x.nome),
-        subtitle: Text([
-          '$n capítulo${n == 1 ? '' : 's'}',
-          if (sub > 0) '$sub pasta${sub == 1 ? '' : 's'}',
-        ].join(' · ')),
-        trailing: Icon(Icons.chevron_right, color: Color(x.cor)),
-        onTap: aoTocar,
-        onLongPress: aoSegurar,
-      ),
-    );
-  }
-}
-
-class _ItemCapitulo extends StatelessWidget {
-  final Capitulo c;
-  final bool favorito, selecionado, selecionando;
-  final VoidCallback aoTocar, aoSegurar;
-  const _ItemCapitulo(this.c,
-      {required this.favorito,
-      required this.selecionado,
-      required this.selecionando,
-      required this.aoTocar,
-      required this.aoSegurar});
-
-  @override
-  Widget build(BuildContext context) {
-    final total = c.paginas.length;
-    final String info;
-    Color? cor;
-    if (c.ativo) {
-      info = '${c.status == 'fila' ? 'Na fila' : 'Traduzindo'} ${c.feitas}/$total';
-      cor = Colors.amber;
-    } else if (c.falhas > 0) {
-      info = '${c.falhas} pág. com falha';
-      cor = Colors.redAccent;
-    } else {
-      info = '$total páginas';
-    }
-    return Card(
-      key: ValueKey('cap-${c.nome}'),
-      color: selecionado ? Theme.of(context).colorScheme.primaryContainer : null,
-      child: ListTile(
-        leading: Icon(selecionando
-            ? (selecionado ? Icons.check_circle : Icons.radio_button_unchecked)
-            : (c.alerta.isNotEmpty ? Icons.warning_amber : Icons.menu_book_outlined)),
-        title: Row(children: [
-          Expanded(child: Text(c.nome)),
-          if (favorito) const Icon(Icons.star, size: 18, color: Colors.amber),
-        ]),
-        subtitle: c.ativo && total > 0
-            ? Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: LinearProgressIndicator(value: c.feitas / total),
-              )
-            : Text('${idiomas[c.cfg.origem]?.nome ?? c.cfg.origem} → ${destinos[c.cfg.destino] ?? c.cfg.destino}'),
-        trailing: Text(info, style: TextStyle(color: cor)),
-        onTap: aoTocar,
-        onLongPress: aoSegurar,
-      ),
-    );
-  }
-}
-
 class _NovoCapitulo extends StatefulWidget {
   final Config inicial;
   const _NovoCapitulo(this.inicial);
@@ -525,42 +513,68 @@ class _NovoCapituloState extends State<_NovoCapitulo> {
   String ordemPaginas = 'auto';
   final nome = TextEditingController();
 
-  Widget _campo(String rotulo, String valor, Map<String, String> opcoes, ValueChanged<String> mudar) => Padding(
+  Widget _campo(String rotulo, String valor, Map<String, String> opcoes, ValueChanged<String> mudar, {IconData? icone}) =>
+      Padding(
         padding: const EdgeInsets.only(bottom: 12),
         child: DropdownButtonFormField<String>(
           initialValue: opcoes.containsKey(valor) ? valor : opcoes.keys.first,
           isExpanded: true,
-          decoration: InputDecoration(labelText: rotulo, border: const OutlineInputBorder()),
-          items: [for (final e in opcoes.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
+          decoration: InputDecoration(labelText: rotulo, prefixIcon: icone == null ? null : Icon(icone)),
+          items: [for (final e in opcoes.entries) DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis))],
           onChanged: (v) => setState(() => mudar(v!)),
         ),
       );
 
+  Map<String, String> get _motores => {
+        '': 'Padrão (${nomeMotor(processador.prefs.padrao)})',
+        for (final id in processador.prefs.cadeia) id: nomeMotor(id),
+        'mlkit': infoMlKit.nome,
+      };
+
   @override
   Widget build(BuildContext context) {
-    return Padding(
+    final resumo = [
+      _motores[tradutor] ?? _motores.values.first,
+      estilos[estilo]!.split(' (').first,
+      if (sfx != 'auto') 'SFX: ${modosSfx[sfx]!.split(' (').first.toLowerCase()}',
+    ].join(' · ');
+    return SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(16, 0, 16, MediaQuery.of(context).viewInsets.bottom + 16),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('Novo capítulo', style: Theme.of(context).textTheme.titleLarge),
+          Text('Novo capítulo', style: context.textos.titleLarge),
           const SizedBox(height: 16),
-          _campo('Idioma original', de, {for (final e in idiomas.entries) e.key: e.value.nome}, (v) => de = v),
-          _campo('Traduzir para', para, destinos, (v) => para = v),
-          _campo('Tradutor', tradutor, {
-            '': 'Padrão (${nomeMotor(processador.prefs.padrao)})',
-            for (final id in processador.prefs.cadeia) id: nomeMotor(id),
-            'mlkit': infoMlKit.nome,
-          }, (v) => tradutor = v),
-          _campo('Estilo das letras', estilo, estilos, (v) => estilo = v),
-          _campo('Onomatopeias e texto no desenho', sfx, modosSfx, (v) => sfx = v),
-          _campo('Ordem das páginas (imagens soltas)', ordemPaginas, ordensPaginas, (v) => ordemPaginas = v),
+          // o essencial: de que língua para qual
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(child: _campo('Idioma original', de, {for (final e in idiomas.entries) e.key: e.value.nome}, (v) => de = v)),
+            const Padding(padding: EdgeInsets.fromLTRB(8, 16, 8, 0), child: Icon(Icons.arrow_forward)),
+            Expanded(child: _campo('Traduzir para', para, destinos, (v) => para = v)),
+          ]),
           TextField(
             controller: nome,
-            decoration: const InputDecoration(labelText: 'Nome do capítulo (opcional)', border: OutlineInputBorder()),
+            decoration: const InputDecoration(labelText: 'Nome do capítulo (opcional)', prefixIcon: Icon(Icons.label_outline)),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 4),
+          // o resto só aparece se a pessoa quiser mexer
+          Theme(
+            data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+            child: ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: const Text('Mais opções'),
+              subtitle: Text(resumo, maxLines: 1, overflow: TextOverflow.ellipsis),
+              childrenPadding: const EdgeInsets.only(top: 8),
+              children: [
+                _campo('Tradutor', tradutor, _motores, (v) => tradutor = v, icone: Icons.translate),
+                _campo('Estilo das letras', estilo, estilos, (v) => estilo = v, icone: Icons.text_fields),
+                _campo('Onomatopeias e texto no desenho', sfx, modosSfx, (v) => sfx = v, icone: Icons.bolt_outlined),
+                _campo('Ordem das páginas (imagens soltas)', ordemPaginas, ordensPaginas, (v) => ordemPaginas = v,
+                    icone: Icons.format_list_numbered),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
           FilledButton.icon(
             icon: const Icon(Icons.photo_library_outlined),
             label: const Text('Escolher páginas'),
@@ -572,6 +586,9 @@ class _NovoCapituloState extends State<_NovoCapitulo> {
                   ordemPaginas
                 )),
           ),
+          const SizedBox(height: 4),
+          Text('Imagens, .zip, .cbz, .pdf, .epub ou .tar. Pacote do app (.cbz) volta pronto, sem traduzir de novo.',
+              textAlign: TextAlign.center, style: context.textos.bodySmall),
         ],
       ),
     );

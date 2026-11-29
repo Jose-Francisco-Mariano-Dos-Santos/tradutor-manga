@@ -1,5 +1,34 @@
 # Histórico de versões
 
+## App 2.0.0 (versionCode 3000) — 2026-11-29
+
+### Novo (fase 8: logo e visual)
+- **Logo**: livro aberto com três folhas — **あ** (japonês), **한** (coreano) e
+  **中** (chinês). Ícone adaptável do Android, com versão monocromática para os
+  ícones temáticos do Android 13. Dentro do app o logo é animado: as folhas
+  passam uma a uma e o livro termina mostrando **A**, a tradução. Ele aparece
+  na abertura, na biblioteca vazia e em Ajustes › Sobre.
+- **Temas** (Ajustes › Aparência): Escuro + rosa, Escuro + roxo, Azul + branco,
+  Escuro + branco, Laranja + cinza, Verde + escuro, AMOLED (preto puro) e
+  Papel. Dá para personalizar por cima: cor de destaque (12 opções), fundo
+  (claro, escuro, preto puro ou seguir o celular), cantos retos e tamanho do
+  texto (90–130%), com pré-visualização. Toda combinação passa no teste de
+  contraste (WCAG AA): a cor de destaque é ajustada sozinha se ficar ilegível.
+- **Biblioteca em grade ou lista** (botão na barra; o app lembra): capa
+  grande, selo de estado (traduzindo, falha, atenção), estrela e barra de
+  progresso na capa.
+- **Navegação embaixo**: Biblioteca · Favoritos · Perfil · Ajustes. O menu ⋮
+  ficou só com o que é da pasta.
+- **Biblioteca vazia** explica o que fazer e tem os botões "Adicionar
+  capítulo" e "Receber de outro aparelho".
+- **Novo capítulo** mais simples: idiomas e nome em cima; tradutor, estilo,
+  onomatopeias e ordem em "Mais opções", com o resumo do que está escolhido.
+- **Leitor**: um toque na página esconde as barras (tela cheia);
+  "Página X de Y" embaixo.
+- **Ajustes** em seções com ícones (Aparência, Tradução, Segurança,
+  Armazenamento, Sobre com as licenças).
+- Abertura sem o clarão branco: fundo escuro com o ícone.
+
 ## App 1.9.0 (versionCode 2900) — 2026-11-29
 
 ### Novo (fase 7: compartilhar entre pessoas)

@@ -31,12 +31,15 @@ tradutor-manga/
 ├── docs/
 │   ├── plano_app.md           plano original do app Flutter + situação das fases antigas
 │   ├── arquitetura_python.md  pipeline do script e otimizações da v3.6 (tabela de tempos)
+│   ├── logo.svg, logo.png     logo (livro com あ 한 中), GERADOS por scripts/gerar_icone.py
 │   └── historico/             plano_v3.5.md, checklist_v3.5.md (revisão do script v3.5)
 ├── scripts/
 │   ├── testar.sh              tudo: Python + analyze + test (+ "aparelho" = integração)
 │   ├── release.sh             APKs 64/32 bits e universal em dist/atual/ (anterior → antigas/) + conferir_apk.sh
 │   ├── conferir_apk.sh        falha se o R8 removeu classes do ML Kit do APK
-│   └── conferir_arvore.sh     falha se um arquivo versionado não estiver nesta árvore
+│   ├── conferir_arvore.sh     falha se um arquivo versionado não estiver nesta árvore
+│   └── gerar_icone.py         ícone do app (vetor adaptável + monocromático + PNGs + docs/logo): letras da Noto CJK
+│                              viram contorno (fontTools); rodar de novo ao mudar cores/medidas
 ├── python/
 │   ├── tradutor_manga.py      script único v3.6 (referência do motor): OCR (EasyOCR/OCR.space),
 │   │                          tradutores web, motor da página, CLI `traduzir`, site Flask `web`,
@@ -53,7 +56,8 @@ tradutor-manga/
     │   ├── fontes/            ComicNeue-Bold.ttf (texto desenhado) + OFL.txt (licença)
     │   └── dicionario/        ingles.txt.gz (370 mil palavras, correção do OCR) + LICENCA-ingles.txt
     ├── lib/
-    │   ├── main.dart          inicia o Processador e o MaterialApp (tema escuro)
+    │   ├── main.dart          aparência antes do 1º quadro; abertura (logo) enquanto Processador/Bloqueio iniciam;
+    │   │                      MaterialApp com o tema escolhido e o tamanho do texto; Porteiro por cima
     │   ├── nucleo/            DART PURO (sem Flutter): roda no isolate e nos testes do host
     │   │   ├── modelos.dart     Linha (caixa do OCR, corpo/altura), Regiao, Grupo, Plano, mediana
     │   │   ├── mascara.dart     Mascara(Uint8List): propagar (inundação O(N)), rotular, dilatar (L1), preencherBuracos
@@ -103,6 +107,8 @@ tradutor-manga/
     │   │   ├── render.dart      desenha o texto na GPU (PictureRecorder) em camadas pequenas
     │   │   └── arquivos.dart    escolherArquivos (Android: canal nativo com hora do download), limparCopias
     │   ├── dados/
+    │   │   ├── aparencia.dart   Aparencia (aparencia.json): presets, destaque, fundo, cantos, escalaTexto, grade;
+    │   │   │                    paleta(escuro:); contraste/luminancia (WCAG), ajustarContraste, textoSobre, misturar
     │   │   ├── seguranca.dart   Seguranca: senha só como hash PBKDF2-SHA256 com sal no Cofre, espera crescente após
     │   │   │                    5 erros (gravada), minutos/biometria/ocultar; pbkdf2, iguais
     │   │   ├── perfil.dart      Perfil (perfil.json + foto), Eventos (eventos.jsonl só de acréscimo: lido, traduzido,
@@ -125,19 +131,27 @@ tradutor-manga/
     │   │                        reordenarPaginas; exportarCbz; nomeLivre, porId, instalar (troca o conteúdo),
     │   │                        limparRestos; ordemNatural
     │   └── ui/
-    │       ├── inicio.dart      biblioteca: pastas + capítulos da pasta, caminho, busca, favoritos, seleção (segurar:
-    │       │                    apagar/mover/favoritar/compartilhar), menu (nova pasta, lixeira, apagar todos),
-    │       │                    "Novo capítulo" (idiomas, tradutor, estilo, SFX, ordem das páginas)
+    │       ├── tema.dart        temaDe(Aparencia) → ThemeData (Material 3), CoresExtras (aviso, sucesso),
+    │       │                    context.cores/extras/textos, ControleAparencia + `aparencia` (global)
+    │       ├── casa.dart        Casa: navegação embaixo (Biblioteca, Favoritos, Perfil, Ajustes), IndexedStack
+    │       ├── logo.dart        LogoAnimado (CustomPainter): folhas あ 한 中 passam, termina em "A"; para após N voltas
+    │       ├── aparencia.dart   TelaAparencia: temas prontos, Personalizar (destaque, fundo, cantos, texto), grade/lista
+    │       ├── inicio.dart      biblioteca: pastas + capítulos em grade ou lista, caminho, busca, aba Favoritos,
+    │       │                    seleção (segurar: apagar/mover/favoritar/compartilhar), estado vazio com logo, menu
+    │       │                    (nova pasta, ordenar, link, receber, lixeira, apagar todos), "Novo capítulo"
+    │       │                    (idiomas + nome; "Mais opções": tradutor, estilo, SFX, ordem das páginas)
     │       ├── biblioteca/
+    │       │   ├── grade.dart     CapaCapitulo/CapaPasta (grade) e LinhaCapitulo/LinhaPasta (lista), estadoDe, selos
     │       │   ├── pasta.dart     DialogoPasta (nome, cor, capa), escolherDestino (árvore, sem a própria pasta)
     │       │   └── lixeira.dart   Lixeira (restaurar, apagar de vez, esvaziar)
-    │       ├── leitor.dart      páginas em tiles, alerta, faixa de falha, anterior/próximo da mesma pasta, menu
+    │       ├── leitor.dart      páginas em tiles; tocar = tela cheia; "Página X de Y"; alerta, faixa de falha,
+    │       │                    anterior/próximo da mesma pasta, menu
     │       │                    (refazer, ordem das páginas, idioma original, .cbz, apagar = lixeira)
     │       ├── bloqueio.dart    Porteiro (MaterialApp.builder, Overlay próprio) + TelaBloqueio
     │       ├── compartilhar.dart TelaLink (QR, link, curl, quem baixou), TelaReceber (colar/ler QR, o que muda,
     │       │                    progresso), leitor de QR (mobile_scanner)
     │       ├── perfil.dart      TelaPerfil: foto (GIF/WebP animado, círculo), nome, descrição, números por faixa
-    │       └── config.dart      idiomas baixados (ML Kit), seção Tradutor (ligar/ordem/chave/testar), Senha do app
+    │       └── config.dart      Ajustes em seções (Aparência, Tradução, Segurança, Armazenamento, Sobre); idiomas baixados (ML Kit), seção Tradutor (ligar/ordem/chave/testar), Senha do app
     │                            (criar/trocar/tirar, minutos, digital, esconder nos recentes), limpar cache, desempenho
     ├── android/
     │   ├── app/build.gradle.kts  minSdk 24, ML Kit (coreano/japonês/chinês), R8, profile = app de teste
@@ -146,7 +160,10 @@ tradutor-manga/
     │   ├── app/src/main/AndroidManifest.xml  nome do app (placeholder nomeApp)
     │   ├── app/src/main/kotlin/.../MainActivity.kt  FlutterFragmentActivity (biometria); seletor de arquivos nativo
     │   │                         (nome, hora do download, seleção); canal tradutor/janela (FLAG_SECURE)
-    │   ├── app/src/main/res/values(-night)/styles.xml  temas AppCompat (exigido pelo local_auth no Android 7–8)
+    │   ├── app/src/main/res/values(-night)/styles.xml  temas AppCompat (exigido pelo local_auth no Android 7–8);
+    │   │                         values-v31 = abertura do Android 12 (cor + ícone); values/cores.xml = fundo_abertura
+    │   ├── app/src/main/res/drawable/ic_launcher_{fundo,frente,mono}.xml, mipmap-*/ic_launcher*  GERADOS por
+    │   │                         scripts/gerar_icone.py (não editar à mão); launch_background = fundo escuro + ícone
     │   ├── app/src/debug|profile/AndroidManifest.xml  gerados (permissão de internet em debug/profile)
     │   ├── build.gradle.kts      compileSdk dos plugins = 36; módulos do OpenCV via opencv_modulos.sh
     │   ├── opencv_modulos.sh     só core/imgproc/imgcodecs/photo (OpenCV 22 → 12 MB)
@@ -165,6 +182,7 @@ tradutor-manga/
     │   ├── biblioteca_test.dart dimensões, importar, estado, exportar .cbz, ordem dos capítulos
     │   ├── formatos_test.dart   um arquivo de cada formato (PDF à mão: JPEG, Flate, paleta, objstm, CCITT real), sem suporte
     │   ├── seguranca_test.dart  PBKDF2 (vetores RFC), espera após erros, bloqueio ao voltar, FLAG_SECURE, telas
+    │   ├── aparencia_test.dart  contraste AA de todo tema/cor/fundo, salvar/ler, grade ↔ lista, tela de temas, logo para
     │   ├── compartilhar_test.dart pacote ida e volta, mais recente vence, zip de pasta, pacote quebrado, servidor
     │   │                        real no loopback (HTML/curl/404/erros), sincronizar duas bibliotecas (só test(), sem widgets)
     │   ├── perfil_test.dart     faixas com relógio falso, registro, perfil, eventos na esteira, tela
@@ -206,7 +224,7 @@ Diagnóstico com páginas reais: `app/tool/grupos.dart` (como as falas são agru
 - **Teste no aparelho só pelo app de teste** `…tradutor_manga.teste` (build profile). Nunca instalar/desinstalar o pacote normal em teste: apaga os capítulos do usuário.
 - **Celular do usuário** (moto g75, USB) **só com aviso**: ele usa o aparelho. Peça antes de conectar/usar. Diagnóstico com dados reais: instalar o build *debug* por cima (mesma chave), ler com `adb shell run-as com.tradutormanga.tradutor_manga`, depois reinstalar o release.
 - **PC tem 6 GB de RAM**: emulador + Gradle juntos derrubam o emulador. Compilar primeiro, ligar o emulador depois.
-- **versionCode** sobe a cada release e é igual em todos os APKs (`force-version-code-ignoring-abi`); atual em `app/pubspec.yaml` (1.9.0+2900). A 1.0.0 distribuída usava 2001.
+- **versionCode** sobe a cada release e é igual em todos os APKs (`force-version-code-ignoring-abi`); atual em `app/pubspec.yaml` (2.0.0+3000). A 1.0.0 distribuída usava 2001.
 - APK assinado com a **chave de debug deste PC** (atualizações só instalam por cima se compiladas aqui).
 - `nucleo/` não pode importar Flutter (`dart:ui`), senão sai do isolate e dos testes do host.
 - Experimento com páginas reais do usuário: arquivos só no scratchpad/fora do git (nada de mangá real em fixtures).
@@ -217,6 +235,10 @@ Diagnóstico com páginas reais: `app/tool/grupos.dart` (como as falas são agru
   (teste "a chave não vai para nenhum arquivo" em `traducao_online_test.dart`).
 - Teste com HTTP de verdade (servidor no loopback) só com `test()`: o binding do `testWidgets` responde 400
   a todo pedido HTTP do arquivo inteiro (`compartilhar_test.dart` fica sem widgets).
+- **Cores só do tema** (`ui/tema.dart`: `context.cores`, `context.extras.aviso`): nada de `Colors.amber`/`Color(0x…)`
+  soltos nas telas (temas claros ficariam ilegíveis). Cor nova com função = campo em `CoresExtras`; preset novo
+  passa sozinho pelo teste de contraste em `aparencia_test.dart`.
+- Animação que repete para sempre trava o `pumpAndSettle` dos testes: toque N vezes e pare (ver `LogoAnimado`).
 - Mudou o formato do pacote (`tradutor.json`)? Suba `versaoPacote` (o app velho recusa com mensagem clara).
 - Motor de tradução novo: classe em `servicos/traducao/`, ficha em `motoresOnline`, caso em `criarMotorOnline`,
   teste com `MockClient`; erro de servidor sempre por `pedirJson` (mensagem legível + `status`).
@@ -232,4 +254,4 @@ Diagnóstico com páginas reais: `app/tool/grupos.dart` (como as falas são agru
 ## Estado do plano
 
 Fases (ver `implementation_plan.md`): 1 tradutores online (DeepL, Groq, Microsoft, Gemini, LibreTranslate + offline) · 2 texto fora de balão + reconstrução (PatchMatch, borrão guiado) · 3 pastas/favoritos/lixeira/seleção · 4 PDF/tar/tar.gz · 5 perfil e estatísticas · 6 senha · 7 compartilhar por pacote e link na Wi-Fi (7b: Magic Wormhole).
-Fases 1–7 feitas (app 1.4.0–1.9.0). **Próxima: 7b (link pela internet com Magic Wormhole), se a Wi-Fi não bastar.**
+Fases 1–8 feitas (app 1.4.0–2.0.0; 8 = logo e visual). **Próxima: 7b (link pela internet com Magic Wormhole), se a Wi-Fi não bastar.**

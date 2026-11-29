@@ -11,6 +11,8 @@ Duas versões no mesmo repositório:
 | **App** (`app/`, Flutter) | Android | No próprio celular (ML Kit), sem internet depois de baixar o idioma |
 | **Script** (`python/tradutor_manga.py`) | PC, Termux (Android), iSH/a-Shell (iPhone) | EasyOCR ou OCR.space; Google Tradutor/MyMemory |
 
+<p align="center"><img src="docs/logo.png" width="128" alt="Logo: livro aberto com あ, 한 e 中"></p>
+
 ## Instalar o app
 
 1. Baixe `TradutorDeManga-<versão>-64bits.apk` (quase todo celular) ou o

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- mesmo fundo do ícone e do tema padrão (Escuro + rosa) -->
+    <color name="fundo_abertura">#111117</color>
+</resources>

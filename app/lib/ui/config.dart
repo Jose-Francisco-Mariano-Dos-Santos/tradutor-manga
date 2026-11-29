@@ -6,6 +6,9 @@ import '../servicos/bloqueio.dart';
 import '../servicos/processador.dart';
 import '../servicos/traducao/deepl.dart';
 import '../servicos/tradutor.dart';
+import 'aparencia.dart';
+import 'logo.dart';
+import 'tema.dart';
 
 /// Idiomas que o app usa (origens + destinos) e seus nomes na tela.
 const nomesIdiomas = {
@@ -288,20 +291,33 @@ class _ConfiguracoesState extends State<Configuracoes> {
 
   @override
   Widget build(BuildContext context) {
+    final pal = aparencia.atual;
     return Scaffold(
-      appBar: AppBar(title: const Text('Configurações')),
+      appBar: AppBar(title: const Text('Ajustes')),
       body: ListView(
+        padding: const EdgeInsets.only(bottom: 24),
         children: [
+          const _Cabecalho(Icons.palette_outlined, 'Aparência'),
+          ListTile(
+            key: const ValueKey('abrir-aparencia'),
+            leading: CircleAvatar(backgroundColor: context.cores.primary, radius: 14),
+            title: const Text('Tema e cores'),
+            subtitle: Text('${pal.base.nome}${pal.personalizada ? ' (personalizado)' : ''} · '
+                '${pal.grade ? 'biblioteca em grade' : 'biblioteca em lista'}'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TelaAparencia())),
+          ),
+          const _Cabecalho(Icons.translate, 'Tradução'),
           const ListTile(
             title: Text('Idiomas no aparelho'),
             subtitle: Text('Cada idioma (~30 MB) é baixado uma vez; depois a tradução funciona sem internet.'),
           ),
           for (final c in nomesIdiomas.keys) _item(c),
-          const Divider(),
+          const Divider(indent: 16, endIndent: 16),
           ..._secaoTradutor(),
-          const Divider(),
+          if (_bl.pronto) const _Cabecalho(Icons.lock_outline, 'Segurança'),
           ..._secaoSenha(),
-          if (_bl.pronto) const Divider(),
+          const _Cabecalho(Icons.storage_outlined, 'Armazenamento e desempenho'),
           ListTile(
             leading: const Icon(Icons.delete_sweep_outlined),
             title: const Text('Limpar cache de traduções'),
@@ -316,10 +332,38 @@ class _ConfiguracoesState extends State<Configuracoes> {
             subtitle: Text('${_proc.paralelo} página(s) processadas em paralelo · OCR no aparelho (ML Kit) · '
                 'tradução: ${nomeMotor(_proc.prefs.padrao)} · texto desenhado na GPU'),
           ),
+          const _Cabecalho(Icons.info_outline, 'Sobre'),
+          ListTile(
+            leading: const LogoAnimado(tamanho: 40, voltas: 1),
+            title: const Text('Tradutor de Mangá'),
+            subtitle: const Text('Licenças e créditos (fontes, bibliotecas)'),
+            onTap: () => showLicensePage(
+              context: context,
+              applicationName: 'Tradutor de Mangá',
+              applicationIcon: const Padding(padding: EdgeInsets.all(12), child: LogoAnimado(tamanho: 96)),
+              applicationLegalese: 'OCR e tradução no aparelho; tradutores online opcionais.',
+            ),
+          ),
         ],
       ),
     );
   }
+}
+
+/// Título de seção com ícone, na cor de destaque.
+class _Cabecalho extends StatelessWidget {
+  final IconData icone;
+  final String texto;
+  const _Cabecalho(this.icone, this.texto);
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 24, 16, 4),
+        child: Row(children: [
+          Icon(icone, size: 18, color: context.cores.primary),
+          const SizedBox(width: 8),
+          Text(texto, style: context.textos.titleSmall?.copyWith(color: context.cores.primary, fontWeight: FontWeight.w600)),
+        ]),
+      );
 }
 
 /// Chave (vai para o cofre do aparelho), modelo/região/servidor e "Testar".

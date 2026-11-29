@@ -35,6 +35,8 @@ void main() {
 
   testWidgets('baixar pelo botão', (t) async {
     await abrir(t);
+    await t.ensureVisible(find.byKey(const ValueKey('idioma-pt')));
+    await t.pumpAndSettle();
     await t.tap(find.descendant(of: find.byKey(const ValueKey('idioma-pt')), matching: find.text('Baixar')));
     await t.pumpAndSettle();
     expect(amb.modelos.baixados, contains('pt'));
