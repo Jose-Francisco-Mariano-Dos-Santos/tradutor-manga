@@ -1,0 +1,160 @@
+// Esteira inteira com peças falsas: estados das páginas, falhas, cache de
+// OCR, prioridade e apagar no meio.
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:tradutor_manga/dados/biblioteca.dart';
+import 'package:tradutor_manga/nucleo/motor.dart';
+import 'package:tradutor_manga/servicos/processador.dart';
+
+import 'fakes.dart';
+
+Future<(Processador, AmbienteFalso, Capitulo)> preparar({int paginas = 3, int trilhas = 2}) async {
+  final amb = AmbienteFalso(nTrilhas: trilhas);
+  final p = Processador(amb);
+  await p.iniciar();
+  final cap = await p.bib.importar(
+    'Cap 1',
+    [for (var i = 1; i <= paginas; i++) Entrada('$i.png', () async => png(800, 1200))],
+    const Config(origem: 'ko', destino: 'pt'),
+  );
+  return (p, amb, cap!);
+}
+
+void main() {
+  test('caminho feliz: todas as páginas ok, originais lidos 1 vez, capítulo pronto', () async {
+    final (p, amb, cap) = await preparar();
+    p.enfileirar(cap);
+    await p.ocioso();
+    expect(cap.paginas.values.toSet(), {'ok'});
+    expect(cap.status, 'pronto');
+    expect(amb.ocr.leituras, 3);
+    expect(amb.modelos.downloads, 2); // ko e pt baixados na 1ª vez
+    for (final k in cap.chaves) {
+      expect(cap.arquivosTraduzidos(k).single.existsSync(), isTrue);
+    }
+    // estado gravado em disco e recarregável
+    expect(Capitulo(cap.dir).paginas, cap.paginas);
+    amb.apagar();
+  });
+
+  test('refazer reaproveita o OCR salvo (não relê o texto)', () async {
+    final (p, amb, cap) = await preparar();
+    p.enfileirar(cap);
+    await p.ocioso();
+    p.refazer(cap, tudo: true);
+    await p.ocioso();
+    expect(amb.ocr.leituras, 3);
+    expect(cap.paginas.values.toSet(), {'ok'});
+    expect(cap.versao.values.toSet(), {2});
+    amb.apagar();
+  });
+
+  test('REGRESSÃO: tradutor do aparelho ausente -> falha_traducao, original na tela e aviso legível', () async {
+    final (p, amb, cap) = await preparar();
+    amb.modelos.erro = pluginAusente; // o que acontecia no APK release
+    p.enfileirar(cap);
+    await p.ocioso();
+    expect(cap.paginas.values.toSet(), {'falha_traducao'});
+    expect(p.aviso, contains('tradutor do aparelho não carregou'));
+    expect(p.aviso, isNot(contains('MissingPluginException')));
+    for (final k in cap.chaves) {
+      expect(cap.arquivosTraduzidos(k).single.existsSync(), isTrue, reason: 'mostra a página original');
+    }
+    expect(cap.status, 'pronto');
+    // corrigido o problema, "tentar de novo as falhas" traduz
+    amb.modelos.erro = null;
+    p.refazer(cap, tudo: false);
+    await p.ocioso();
+    expect(cap.paginas.values.toSet(), {'ok'});
+    expect(p.aviso, isNull);
+    amb.apagar();
+  });
+
+  test('sem internet para baixar o idioma -> falha_traducao com motivo', () async {
+    final (p, amb, cap) = await preparar(paginas: 1);
+    amb.modelos.baixarFunciona = false;
+    p.enfileirar(cap);
+    await p.ocioso();
+    expect(cap.paginas.values.single, 'falha_traducao');
+    expect(p.aviso, contains('não consegui baixar o idioma'));
+    amb.apagar();
+  });
+
+  test('OCR quebrado -> falha_ocr (e não falha_traducao)', () async {
+    final (p, amb, cap) = await preparar(paginas: 2);
+    amb.ocr.erro = pluginAusente;
+    p.enfileirar(cap);
+    await p.ocioso();
+    expect(cap.paginas.values.toSet(), {'falha_ocr'});
+    expect(p.aviso, contains('Leitura do texto falhou'));
+    amb.apagar();
+  });
+
+  test('página sem texto -> sem_texto, sem chamar o tradutor', () async {
+    final (p, amb, cap) = await preparar(paginas: 1);
+    amb.ocr.linhas = [];
+    p.enfileirar(cap);
+    await p.ocioso();
+    expect(cap.paginas.values.single, 'sem_texto');
+    expect(amb.motor.chamadas, 0);
+    amb.apagar();
+  });
+
+  test('uma fala que o tradutor recusa não derruba a página', () async {
+    final (p, amb, cap) = await preparar(paginas: 1);
+    amb.motor.erro = Exception('falhou');
+    p.enfileirar(cap);
+    await p.ocioso();
+    // a única fala falhou: página marcada para tentar de novo
+    expect(cap.paginas.values.single, 'falha_traducao');
+    amb.apagar();
+  });
+
+  test('página na tela passa na frente', () async {
+    final (p, amb, cap) = await preparar(paginas: 6, trilhas: 1);
+    p.priorizar(cap, '004');
+    p.enfileirar(cap);
+    await p.ocioso();
+    expect(amb.trilhas.single.ordem.first, '004');
+    expect(amb.trilhas.single.ordem.toSet().length, 6);
+    amb.apagar();
+  });
+
+  test('apagar no meio: para, não recria a pasta e não deixa página aberta', () async {
+    final (p, amb, cap) = await preparar(paginas: 8, trilhas: 1);
+    amb.trilhas.single.atraso = const Duration(milliseconds: 20);
+    p.enfileirar(cap);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    p.apagar(cap);
+    await p.ocioso();
+    expect(cap.dir.existsSync(), isFalse);
+    expect(p.bib.capitulos(), isEmpty);
+    expect(amb.trilhas.single.abertas, isEmpty);
+    amb.apagar();
+  });
+
+  test('capítulo interrompido (app fechado) continua ao abrir de novo', () async {
+    final amb = AmbienteFalso();
+    final p1 = Processador(amb);
+    await p1.iniciar();
+    final cap = await p1.bib.importar('X', [Entrada('1.png', () async => png(10, 10))], const Config());
+    cap!.status = 'processando';
+    cap.salvar();
+    final p2 = Processador(amb); // "abre o app de novo"
+    await p2.iniciar();
+    await p2.ocioso();
+    expect(p2.bib.capitulo('X')!.paginas.values.single, 'ok');
+    amb.apagar();
+  });
+
+  test('exportar .cbz em ordem', () async {
+    final (p, amb, cap) = await preparar(paginas: 3);
+    p.enfileirar(cap);
+    await p.ocioso();
+    final f = await p.exportar(cap);
+    expect(f.existsSync(), isTrue);
+    expect(File(f.path).lengthSync(), greaterThan(0));
+    amb.apagar();
+  });
+}

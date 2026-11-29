@@ -13,12 +13,7 @@ class Leitor extends StatelessWidget {
   final String nome;
   const Leitor(this.nome, {super.key});
 
-  Capitulo? _cap() {
-    for (final c in processador.bib.capitulos()) {
-      if (c.nome == nome) return c;
-    }
-    return null;
-  }
+  Capitulo? _cap() => processador.bib.capitulo(nome);
 
   @override
   Widget build(BuildContext context) {

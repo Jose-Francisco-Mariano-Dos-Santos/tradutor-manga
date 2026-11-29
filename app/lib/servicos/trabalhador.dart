@@ -14,6 +14,7 @@ import '../nucleo/imagem.dart';
 import '../nucleo/mascara.dart';
 import '../nucleo/modelos.dart';
 import '../nucleo/motor.dart';
+import 'processador.dart' show Trilha;
 
 /// Largura máxima da imagem que vai ao OCR (texto de mangá continua legível).
 const larguraOcr = 1600;
@@ -39,7 +40,7 @@ class Aberta {
 }
 
 /// Cliente de um isolate de trabalho (uma página por vez).
-class Trabalhador {
+class Trabalhador implements Trilha {
   final SendPort _envio;
   final ReceivePort _resp;
   final Isolate _isolate;
@@ -76,6 +77,7 @@ class Trabalhador {
   }
 
   /// Decodifica a página e (se precisar de OCR) prepara as faixas em RGBA.
+  @override
   Future<Aberta> abrir(int pag, String caminho, bool precisaOcr) async {
     final r = await _pedir<List>('abrir', [pag, caminho, precisaOcr]);
     return Aberta(r[0] as int, r[1] as int, [
@@ -86,17 +88,20 @@ class Trabalhador {
   }
 
   /// Agrupa e monta os originais. Devolve (falas, frases de arte) a traduzir.
+  @override
   Future<(List<String>, List<String>, bool)> analisar(int pag, List<Linha> linhas, Config cfg) async {
     final r = await _pedir<List>('analisar', [pag, [for (final l in linhas) l.toJson()], cfg.toJson()]);
     return ((r[0] as List).cast<String>(), (r[1] as List).cast<String>(), r[2] as bool);
   }
 
+  @override
   Future<List<Desenho>> finalizar(int pag, Map<String, String> traducoes) async {
     final r = await _pedir<List>('finalizar', [pag, traducoes]);
     return [for (final d in r) _desenhoDe(d as List)];
   }
 
   /// Aplica as camadas de texto, grava os tiles JPEG e libera a página.
+  @override
   Future<List<String>> compor(int pag, List<Camada> camadas, String pasta, String chave, int qualidade) async {
     final r = await _pedir<List>('compor', [
       pag,
@@ -108,6 +113,7 @@ class Trabalhador {
     return r.cast<String>();
   }
 
+  @override
   Future<void> descartar(int pag) => _pedir<Object?>('descartar', [pag]);
 
   void fechar() {

@@ -41,7 +41,7 @@ void main() {
           if (sw.elapsed.inMinutes > 8) fail('demorou demais');
         }
         print('RODADA $rodada: ${cap.paginas.length} páginas em ${sw.elapsedMilliseconds} ms; '
-            'por página (latência) ${processador.tempos}; paralelo=${Processador.paralelo}');
+            'por página (latência) ${processador.tempos}; paralelo=${processador.paralelo}');
         print('ESTADOS ${cap.paginas}');
       }
       for (final k in cap!.chaves) {

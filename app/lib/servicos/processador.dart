@@ -1,8 +1,11 @@
-// Esteira de processamento: N isolates de trabalho em paralelo; cada página
+// Esteira de processamento: N trilhas (isolates) em paralelo; cada página
 // passa por abrir (isolate) -> OCR (ML Kit, nativo) -> analisar (isolate) ->
 // traduzir (ML Kit, nativo) -> encaixar (isolate) -> texto (GPU) -> gravar
 // (isolate). Enquanto uma página espera o OCR, outra está sendo processada.
 // Páginas na tela passam na frente.
+//
+// Tudo que depende do aparelho fica atrás de [Ambiente], para os testes
+// automatizados rodarem a esteira inteira com peças falsas.
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
@@ -12,39 +15,93 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../dados/biblioteca.dart';
+import '../nucleo/modelos.dart';
+import '../nucleo/motor.dart';
 import 'ocr.dart';
 import 'render.dart';
 import 'trabalhador.dart';
 import 'tradutor.dart';
 
+/// Uma trilha de trabalho (um isolate): processa uma página por vez.
+abstract class Trilha {
+  Future<Aberta> abrir(int pag, String caminho, bool precisaOcr);
+  Future<(List<String>, List<String>, bool)> analisar(int pag, List<Linha> linhas, Config cfg);
+  Future<List<Desenho>> finalizar(int pag, Map<String, String> traducoes);
+  Future<List<String>> compor(int pag, List<Camada> camadas, String pasta, String chave, int qualidade);
+  Future<void> descartar(int pag);
+}
+
+abstract class Ocr {
+  Future<List<Linha>> ler(Aberta pagina);
+  Future<void> fechar();
+}
+
+/// O que a esteira precisa do aparelho.
+abstract class Ambiente {
+  Future<Directory> pastaDados();
+  Future<Directory> pastaTemporaria();
+  Future<List<Trilha>> criarTrilhas();
+  Ocr criarOcr(String idioma);
+  Tradutor criarTradutor(String de, String para, CacheTraducao cache);
+  Future<List<Camada>> desenhar(List<Desenho> desenhos);
+}
+
+class AmbienteReal implements Ambiente {
+  /// Quantos isolates: 1 por ~3 núcleos, entre 1 e 3 (memória de celular barato).
+  static int get paralelo => math.max(1, math.min(3, Platform.numberOfProcessors ~/ 3));
+
+  @override
+  Future<Directory> pastaDados() => getApplicationDocumentsDirectory();
+  @override
+  Future<Directory> pastaTemporaria() => getTemporaryDirectory();
+  @override
+  Future<List<Trilha>> criarTrilhas() async {
+    final ttf = (await rootBundle.load('assets/fontes/ComicNeue-Bold.ttf')).buffer.asUint8List();
+    return [for (var i = 0; i < paralelo; i++) await Trabalhador.iniciar(Uint8List.fromList(ttf))];
+  }
+
+  @override
+  Ocr criarOcr(String idioma) => LeitorOcr(idioma);
+  @override
+  Tradutor criarTradutor(String de, String para, CacheTraducao cache) => Tradutor(de, para, cache);
+  @override
+  Future<List<Camada>> desenhar(List<Desenho> desenhos) => desenharCamadas(desenhos);
+}
+
 class Processador extends ChangeNotifier {
+  final Ambiente ambiente;
+  Processador([Ambiente? ambiente]) : ambiente = ambiente ?? AmbienteReal();
+
   late final Biblioteca bib;
   late final CacheTraducao cacheTrad;
-  final _trabalhadores = <Trabalhador>[];
+  late final List<Trilha> _trilhas;
   final _fila = <Capitulo>[];
   Capitulo? atual;
-  String? aviso; // ex.: baixando o idioma
+  String? aviso; // ex.: baixando o idioma, tradutor indisponível
   final _prioridade = <String, String>{}; // capítulo -> página na tela
   final _emAndamento = <String>{};
   final _cancelados = <String>{};
   var _seqPag = 0;
-  var _rodando = false;
+  Future<void>? _rodando;
   final tempos = <int>[]; // ms por página (para mostrar a velocidade)
 
-  /// Quantos isolates: 1 por ~3 núcleos, entre 1 e 3 (memória de celular barato).
-  static int get paralelo => math.max(1, math.min(3, Platform.numberOfProcessors ~/ 3));
+  int get paralelo => _trilhas.length;
 
   Future<void> iniciar() async {
-    final docs = await getApplicationDocumentsDirectory();
-    bib = Biblioteca(Directory('${docs.path}/biblioteca'));
-    cacheTrad = CacheTraducao(File('${docs.path}/cache_traducao.json'));
-    final ttf = (await rootBundle.load('assets/fontes/ComicNeue-Bold.ttf')).buffer.asUint8List();
-    for (var i = 0; i < paralelo; i++) {
-      _trabalhadores.add(await Trabalhador.iniciar(Uint8List.fromList(ttf)));
-    }
+    final dados = await ambiente.pastaDados();
+    bib = Biblioteca(Directory('${dados.path}/biblioteca'));
+    cacheTrad = CacheTraducao(File('${dados.path}/cache_traducao.jsonl'));
+    _trilhas = await ambiente.criarTrilhas();
     // capítulos interrompidos (app fechado no meio) continuam sozinhos
     for (final c in bib.capitulos().reversed) {
       if (c.ativo) enfileirar(c);
+    }
+  }
+
+  /// Termina quando a fila esvaziar (usado pelos testes).
+  Future<void> ocioso() async {
+    while (_rodando != null) {
+      await _rodando;
     }
   }
 
@@ -55,7 +112,7 @@ class Processador extends ChangeNotifier {
     c.salvar();
     _fila.add(c);
     notifyListeners();
-    _rodar();
+    _rodando ??= _rodar().whenComplete(() => _rodando = null);
   }
 
   void priorizar(Capitulo c, String k) => _prioridade[c.nome] = k;
@@ -76,31 +133,30 @@ class Processador extends ChangeNotifier {
   }
 
   Future<void> _rodar() async {
-    if (_rodando) return;
-    _rodando = true;
-    try {
-      while (_fila.isNotEmpty) {
-        final c = _fila.removeAt(0);
-        atual = c;
-        c.status = 'processando';
+    while (_fila.isNotEmpty) {
+      final c = _fila.removeAt(0);
+      atual = c;
+      c.status = 'processando';
+      c.salvar();
+      notifyListeners();
+      await _capitulo(c);
+      if (!_cancelados.contains(c.nome)) {
+        // páginas que voltaram a 'pendente' durante o processamento (refazer)
+        c.status = c.paginas.values.contains('pendente') ? 'fila' : 'pronto';
         c.salvar();
-        notifyListeners();
-        await _capitulo(c);
-        if (!_cancelados.contains(c.nome)) {
-          c.status = 'pronto';
-          c.salvar();
-        }
-        cacheTrad.gravar();
-        atual = null;
-        notifyListeners();
+        if (c.status == 'fila') _fila.add(c);
       }
-    } finally {
-      _rodando = false;
+      cacheTrad.gravar();
+      atual = null;
+      notifyListeners();
     }
   }
 
   String? _proxima(Capitulo c) {
-    final pend = [for (final k in c.chaves) if (c.paginas[k] == 'pendente' && !_emAndamento.contains('${c.nome}/$k')) k];
+    final pend = [
+      for (final k in c.chaves)
+        if (c.paginas[k] == 'pendente' && !_emAndamento.contains('${c.nome}/$k')) k
+    ];
     if (pend.isEmpty) return null;
     final p = _prioridade[c.nome];
     if (p != null) {
@@ -111,11 +167,11 @@ class Processador extends ChangeNotifier {
   }
 
   Future<void> _capitulo(Capitulo c) async {
-    final ocr = LeitorOcr(c.cfg.origem);
-    final trad = Tradutor(c.cfg.origem, c.cfg.destino, cacheTrad);
+    final ocr = ambiente.criarOcr(c.cfg.origem);
+    final trad = ambiente.criarTradutor(c.cfg.origem, c.cfg.destino, cacheTrad);
     try {
       await Future.wait([
-        for (final t in _trabalhadores)
+        for (final t in _trilhas)
           () async {
             while (!_cancelados.contains(c.nome)) {
               final k = _proxima(c);
@@ -138,10 +194,11 @@ class Processador extends ChangeNotifier {
     }
   }
 
-  Future<void> _pagina(Trabalhador t, Capitulo c, String k, LeitorOcr ocr, Tradutor trad) async {
+  Future<void> _pagina(Trilha t, Capitulo c, String k, Ocr ocr, Tradutor trad) async {
     final sw = Stopwatch()..start();
     final pag = _seqPag++;
     var aberta = false;
+    var etapa = 'falha_ocr'; // estado se algo der errado antes da tradução
     try {
       final salvo = c.ocrSalvo(k);
       final ab = await t.abrir(pag, c.orig(k).path, salvo == null);
@@ -149,26 +206,26 @@ class Processador extends ChangeNotifier {
       c.dims[k] = [ab.w, ab.h];
       final linhas = salvo ?? await ocr.ler(ab);
       if (salvo == null) c.salvarOcr(k, linhas);
+      etapa = 'falha_traducao';
       final (falas, arte, semTexto) = await t.analisar(pag, linhas, c.cfg);
       var falhouTraducao = false;
       final textos = {...falas, ...arte};
-      Map<String, String> trads = {};
+      var trads = <String, String>{};
       if (textos.isNotEmpty) {
         try {
-          if (aviso == null && !await Tradutor.modeloBaixado(c.cfg.origem)) {
-            aviso = 'Baixando o idioma (só na 1ª vez, precisa de internet)...';
-            notifyListeners();
+          if (!trad.mesmoIdioma && !await trad.modelos.baixado(c.cfg.origem)) {
+            _avisar('Baixando o idioma (só na 1ª vez, precisa de internet)...');
           }
           trads = await trad.traduzir(textos);
+          _avisar(null);
         } catch (e) {
-          aviso = 'Tradução indisponível: $e';
+          _avisar('Tradução indisponível: ${mensagemDeErro(e)}');
           falhouTraducao = true;
         }
-        if (aviso != null && !falhouTraducao) aviso = null;
         if (trads.values.where((v) => v.isEmpty).length > textos.length / 2) falhouTraducao = true;
       }
       final desenhos = await t.finalizar(pag, trads);
-      final camadas = await desenharCamadas(desenhos);
+      final camadas = await ambiente.desenhar(desenhos);
       final nomes = await t.compor(pag, camadas, c.dir.path, k, 90);
       aberta = false;
       c.tiles[k] = nomes.length;
@@ -178,8 +235,13 @@ class Processador extends ChangeNotifier {
       if (tempos.length > 50) tempos.removeAt(0);
     } catch (e) {
       debugPrint('página $k: $e');
-      if (aberta) await t.descartar(pag);
-      c.paginas[k] = c.dims[k] == null ? 'falha_ocr' : 'falha_traducao';
+      if (aberta) {
+        try {
+          await t.descartar(pag);
+        } catch (_) {}
+      }
+      c.paginas[k] = c.dims[k] == null ? 'falha_ocr' : etapa;
+      if (etapa == 'falha_ocr' && aberta) _avisar('Leitura do texto falhou: ${mensagemDeErro(e)}');
       // mostra o original no lugar
       try {
         final p2 = _seqPag++;
@@ -190,9 +252,15 @@ class Processador extends ChangeNotifier {
     }
   }
 
+  void _avisar(String? msg) {
+    if (aviso == msg) return;
+    aviso = msg;
+    notifyListeners();
+  }
+
   double? get msPorPagina => tempos.isEmpty ? null : tempos.reduce((a, b) => a + b) / tempos.length;
 
-  Future<File> exportar(Capitulo c) async => bib.exportarCbz(c, await getTemporaryDirectory());
+  Future<File> exportar(Capitulo c) async => bib.exportarCbz(c, await ambiente.pastaTemporaria());
 }
 
 final processador = Processador();

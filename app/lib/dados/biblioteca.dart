@@ -40,7 +40,7 @@ String _ext(String nome) {
   if (b.length > 26 && b[0] == 0x42 && b[1] == 0x4D) {
     return (bd.getInt32(18, Endian.little), bd.getInt32(22, Endian.little).abs());
   }
-  if (b.length > 30 && String.fromCharCodes(b.sublist(0, 4)) == 'RIFF' && String.fromCharCodes(b.sublist(8, 12)) == 'WEBP') {
+  if (b.length >= 30 && String.fromCharCodes(b.sublist(0, 4)) == 'RIFF' && String.fromCharCodes(b.sublist(8, 12)) == 'WEBP') {
     final tipo = String.fromCharCodes(b.sublist(12, 16));
     if (tipo == 'VP8 ') return (bd.getUint16(26, Endian.little) & 0x3fff, bd.getUint16(28, Endian.little) & 0x3fff);
     if (tipo == 'VP8L') {
@@ -118,7 +118,8 @@ class Capitulo {
   }
 
   void salvarOcr(String k, List<Linha> linhas) {
-    Directory('${dir.path}/ocr').createSync(recursive: true);
+    if (!dir.existsSync()) return; // capítulo apagado no meio: não recria a pasta
+    Directory('${dir.path}/ocr').createSync();
     File('${dir.path}/ocr/$k.json').writeAsStringSync(jsonEncode([for (final l in linhas) l.toJson()]));
   }
 
@@ -152,12 +153,25 @@ class Biblioteca {
     raiz.createSync(recursive: true);
   }
 
+  /// Uma instância por capítulo, compartilhada entre a tela e a esteira
+  /// (antes cada tela relia o estado.json do disco a cada atualização).
+  final _caps = <String, Capitulo>{};
+
   List<Capitulo> capitulos() {
-    final caps = [
-      for (final d in raiz.listSync().whereType<Directory>())
-        if (File('${d.path}/estado.json').existsSync()) Capitulo(d)
-    ]..sort((a, b) => b.criado.compareTo(a.criado));
-    return caps;
+    final vistos = <String>{};
+    for (final d in raiz.listSync().whereType<Directory>()) {
+      if (!File('${d.path}/estado.json').existsSync()) continue;
+      final nome = d.path.split(Platform.pathSeparator).last;
+      vistos.add(nome);
+      _caps.putIfAbsent(nome, () => Capitulo(d));
+    }
+    _caps.removeWhere((k, _) => !vistos.contains(k));
+    return _caps.values.toList()..sort((a, b) => b.criado.compareTo(a.criado));
+  }
+
+  Capitulo? capitulo(String nome) {
+    capitulos();
+    return _caps[nome];
   }
 
   Config ultimaConfig() {
@@ -211,6 +225,7 @@ class Biblioteca {
       finalNome = '$base ($n)';
     }
     final cap = Capitulo(Directory('${raiz.path}/$finalNome')..createSync());
+    _caps[finalNome] = cap;
     Directory('${cap.dir.path}/orig').createSync();
     cap.cfg = cfg;
     cap.criado = DateTime.now().millisecondsSinceEpoch / 1000;
@@ -238,6 +253,7 @@ class Biblioteca {
   }
 
   void apagar(Capitulo c) {
+    _caps.remove(c.nome);
     if (c.dir.existsSync()) c.dir.deleteSync(recursive: true);
   }
 

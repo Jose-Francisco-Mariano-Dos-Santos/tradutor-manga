@@ -3,6 +3,7 @@
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 
 import '../nucleo/modelos.dart';
+import 'processador.dart' show Ocr;
 import 'trabalhador.dart';
 
 TextRecognitionScript scriptDo(String idioma) => switch (idioma) {
@@ -12,11 +13,12 @@ TextRecognitionScript scriptDo(String idioma) => switch (idioma) {
       _ => TextRecognitionScript.latin,
     };
 
-class LeitorOcr {
+class LeitorOcr implements Ocr {
   final String idioma;
   final TextRecognizer _rec;
   LeitorOcr(this.idioma) : _rec = TextRecognizer(script: scriptDo(idioma));
 
+  @override
   Future<List<Linha>> ler(Aberta pagina) async {
     final out = <Linha>[];
     for (final f in pagina.faixas) {
@@ -32,6 +34,7 @@ class LeitorOcr {
     return removerDuplicadas(out);
   }
 
+  @override
   Future<void> fechar() => _rec.close();
 }
 
