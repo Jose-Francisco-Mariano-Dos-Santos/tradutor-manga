@@ -6,6 +6,7 @@ app/.flutter-plugins-dependencies
 app/.idea/
 app/*.iml
 app/android/.gradle/
+app/android/build/
 app/android/.kotlin/
 app/android/local.properties
 app/android/key.properties
