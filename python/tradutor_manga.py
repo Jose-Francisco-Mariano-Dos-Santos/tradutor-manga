@@ -11,14 +11,20 @@ chinês tradicional (zh-tw) e inglês (en). Destino padrão: português (pt).
 
 USO
 ---
-  Celular (Android + Termux), sem PC:
-       pkg install python python-pillow python-numpy
-       pip install requests deep-translator flask
+  Celular (Android + Termux), sem PC. Serve o Termux da Play Store ou do F-Droid:
+       pkg install python
+       python tradutor_manga.py preparar                       # 1ª vez: instala o resto
        python tradutor_manga.py chave SUA_CHAVE_DO_OCR_SPACE   # 1ª vez
        python tradutor_manga.py web
-     e abra http://127.0.0.1:5000 no navegador do celular.
+     O navegador abre sozinho em http://127.0.0.1:5000 (se não abrir, digite).
      (No Termux o servidor só aceita o próprio celular. Para abrir de outro
       aparelho na mesma rede: python tradutor_manga.py web --host 0.0.0.0)
+
+  iPhone/iPad (não existe Termux no iOS; use um destes, grátis na App Store):
+     a-Shell:  pip já vem; numpy e Pillow também.
+               python tradutor_manga.py preparar   e depois   python tradutor_manga.py web
+     iSH:      apk add python3   e depois os mesmos comandos (o preparar usa o apk)
+     No iOS a leitura é pela nuvem (OCR.space); deixe o app aberto enquanto traduz.
 
   Leitura de texto LOCAL (EasyOCR, sem limite de pedidos) — PC ou Termux:
        python tradutor_manga.py instalar-ocr
@@ -26,11 +32,14 @@ USO
      (no PC: pip install manga-ocr  melhora muito o japonês)
 
   PC:
-       pip install deep-translator pillow numpy flask requests
+       python tradutor_manga.py preparar      (ou: pip install deep-translator pillow numpy flask requests)
        python tradutor_manga.py web            (e abra pelo celular no Wi-Fi)
        python tradutor_manga.py traduzir CAPITULO.cbz --de ko --cbz
 
   Opções úteis:  --ocr local|nuvem   --estilo auto|maiusculas|normal
+                 --sfx auto|traduzir|manter  (onomatopeias; ou TRADUTOR_SFX=...)
+                   auto: dicionário de onomatopeias; texto na arte que for frase é
+                   traduzido; onomatopeia desconhecida fica original (sem apagar a arte)
                  --fonte arquivo.ttf (qualquer fonte de quadrinho com acentos;
                  ou coloque .ttf/.otf em ~/.tradutor_manga/fontes)
 
@@ -64,17 +73,23 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
-import numpy as np
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+try:                      # numpy e Pillow: se faltarem, o "preparar" instala
+    import numpy as np
+    from PIL import Image, ImageDraw, ImageFont, ImageOps
+    _FALTA_BASE = None
+except ImportError as _erro_base:
+    np = Image = ImageDraw = ImageFont = ImageOps = None
+    _FALTA_BASE = _erro_base
 
 try:                      # OpenCV é opcional (no celular roda sem)
     import cv2
-except ImportError:
+except Exception:         # ImportError ou .so quebrado (OSError) no Termux
     cv2 = None
 
-Image.MAX_IMAGE_PIXELS = 300_000_000     # webtoons são enormes; não é bomba
+if Image is not None:
+    Image.MAX_IMAGE_PIXELS = 300_000_000     # webtoons são enormes; não é bomba
 
-VERSAO = "3.4"
+VERSAO = "3.5"
 PASTA_DADOS = Path(os.environ.get("TRADUTOR_MANGA_DADOS",
                                   Path.home() / ".tradutor_manga"))
 ARQUIVO_CHAVE = Path.home() / ".tradutor_manga_chave"
@@ -393,11 +408,32 @@ class Linha:
         Coreano/japonês/chinês: ~70% da altura do caractere (padrão de scan)."""
         letras = [c for c in self.texto if c.isalpha()]
         latino = letras and all(ord(c) < 0x2E80 for c in letras)
+        alt = self.altura_estimada(bool(latino))
         if self.vertical or not latino:
-            return self.altura * 0.70
+            return alt * 0.70
         if all(c.isupper() for c in letras) or not re.search(r"[gjpqy]", self.texto):
-            return self.altura * 0.97
-        return self.altura * 0.79
+            return alt * 0.97
+        return alt * 0.79
+
+    def altura_estimada(self, latino: bool) -> float:
+        """Altura de UMA linha de letras. O OCR às vezes devolve numa caixa
+        só duas ou três linhas do balão: a altura da caixa dobra e a fonte
+        'explode'. Compara com o comprimento por caractere e divide."""
+        alt = float(self.altura)
+        n = sum(1 for c in self.texto if not c.isspace())
+        comp = (self.y2 - self.y1) if self.vertical else (self.x2 - self.x1)
+        if latino and not self.vertical:
+            if n < 4:
+                return alt
+            esperado, limite = comp / (0.62 * n), 2.0    # letra ~0.62 da altura
+        else:
+            if n < 3:
+                return alt
+            esperado, limite = comp / n, 1.7             # CJK: quadrado
+        if esperado > 0 and alt > limite * esperado:
+            linhas = max(1, int(round(alt / (esperado * 1.15))))
+            alt = max(4.0, alt / linhas)
+        return alt
 
 
 @dataclass
@@ -622,7 +658,7 @@ def regioes_suspeitas(img: np.ndarray, boas: list[Linha], ruins: list[Linha],
     """Trechos com cara de texto (traços de alto contraste sobre fundo liso)
     que a 1ª leitura não cobriu, mais os trechos que ela leu como lixo."""
     H, W = img.shape[:2]
-    c = 8
+    c = 6 if W < 900 else 8       # página estreita: grade mais fina p/ letra pequena
     regs: list[tuple[int, int, int, int, float]] = []
     for l in ruins:                       # leituras ruins: sempre reler
         m = max(6, (l.y2 - l.y1) // 3)
@@ -643,12 +679,12 @@ def regioes_suspeitas(img: np.ndarray, boas: list[Linha], ruins: list[Linha],
         for comp in _rotular(dilatar(letra, 1)):
             cel = comp & letra
             n = int(cel.sum())
-            if n < 4:
+            if n < 3:
                 continue
             ys, xs = np.nonzero(comp)
             y1, y2, x1, x2 = ys.min() * c, (ys.max() + 1) * c, xs.min() * c, (xs.max() + 1) * c
             hb, wb = y2 - y1, x2 - x1
-            if hb < 12 or hb > 500 or wb > 0.95 * W or wb < 12:
+            if hb < 8 or hb > 500 or wb > 0.95 * W or wb < 10:
                 continue
             if n / comp.sum() < 0.3 or (cel & lido).sum() > 0.5 * n:
                 continue
@@ -853,7 +889,9 @@ class LeitorLocal(_Repescagem):
             import torch
             gpu = torch.cuda.is_available()
             if not gpu:
-                torch.set_num_threads(max(1, os.cpu_count() or 1))
+                n = os.cpu_count() or 1
+                # celular: todos os núcleos esquentam e o Android corta a CPU
+                torch.set_num_threads(max(1, min(4, n) if no_celular() else n))
         except Exception:
             gpu = False
         self.idioma = idioma
@@ -869,13 +907,31 @@ class LeitorLocal(_Repescagem):
             except Exception:
                 log("[i] manga-ocr não instalado (pip install manga-ocr melhora o japonês).")
 
+    _aceita_ajustes = True
+
+    def _readtext(self, img: np.ndarray, largura_pagina: int | None = None):
+        """readtext com ajustes para letra pequena. O padrão do EasyOCR
+        (min_size=20) descarta caixas pequenas: legendas, notas, falas
+        miúdas. mag_ratio só amplia página estreita (custo quase igual ao
+        de uma página normal)."""
+        w = largura_pagina or img.shape[1]
+        mag = 1.6 if w < 700 else (1.25 if w < 1000 else 1.0)
+        if self._aceita_ajustes:
+            try:
+                return self.reader.readtext(img, paragraph=False, min_size=8,
+                                            text_threshold=0.6, low_text=0.35,
+                                            mag_ratio=mag)
+            except TypeError:                 # EasyOCR antigo
+                LeitorLocal._aceita_ajustes = False
+        return self.reader.readtext(img, paragraph=False)
+
     def _primeira(self, img: np.ndarray) -> tuple[list[Linha], bool]:
         falhou = False
         linhas: list[Linha] = []
         # só as faixas com conteúdo: no celular isso corta muito o tempo
         for y, y_fim in faixas_de_conteudo(img, 1800):
             try:
-                res = self.reader.readtext(img[y:y_fim], paragraph=False)
+                res = self._readtext(img[y:y_fim])
             except Exception as e:
                 log(f"[!] EasyOCR falhou: {e}")
                 falhou = True
@@ -893,7 +949,8 @@ class LeitorLocal(_Repescagem):
         saida = []
         for rec in recortes:
             achados = []
-            for caixa, texto, conf in self.reader.readtext(rec, paragraph=False):
+            # recorte já vem ampliado: sem mag_ratio extra
+            for caixa, texto, conf in self._readtext(rec, largura_pagina=10_000):
                 xs = [p[0] for p in caixa]
                 ys = [p[1] for p in caixa]
                 achados.append((min(xs), min(ys), max(xs), max(ys), str(texto).strip(), float(conf)))
@@ -945,7 +1002,8 @@ class LeitorNuvem(_Repescagem):
     except ValueError:
         ALTURA_MAX = 2800
     LARGURA_MAX = 2400
-    SEPARADOR = 40                # faixa branca entre pedaços montados
+    LIMITE_AMPLIAR = 1100         # página estreita é ampliada até esta largura
+    SEPARADOR = 40               # faixa branca entre pedaços montados
     INTERVALO = 3.0               # segundos entre pedidos (evita erro 429)
     _ultimo = 0.0
     _motor2_ruim: set = set()     # idiomas que o motor 2 recusou nesta sessão
@@ -996,7 +1054,8 @@ class LeitorNuvem(_Repescagem):
                     files={"file": ("pagina.jpg", dados, "image/jpeg")},
                     data={"apikey": self.chave, "language": self.CODIGOS[self.idioma],
                           "isOverlayRequired": "true", "OCREngine": str(motor),
-                          "detectOrientation": "false"})
+                          "detectOrientation": "false",
+                          "scale": "true"})   # servidor amplia letra pequena
             except (self.requests.ConnectionError, self.requests.Timeout) as e:
                 log(f"[i] Sem conexão com o OCR.space ({type(e).__name__}). "
                     f"Tentando de novo em {espera_rede}s...")
@@ -1141,20 +1200,31 @@ class LeitorNuvem(_Repescagem):
     def ler_paginas(self, imgs: list[np.ndarray]) -> list[tuple[list[Linha], bool]]:
         """Lê várias páginas: só as faixas com conteúdo, juntas em poucos
         pedidos; depois a repescagem relê ampliado o que ficou de fora."""
-        pedacos = []                    # (página, y0, y1)
+        pedacos = []                    # (página, y0, y1, ampliação)
         for i, img in enumerate(imgs):
-            for a, b in faixas_de_conteudo(img, self.ALTURA_MAX):
-                pedacos.append((i, a, b))
+            # página estreita (letra pequena): amplia antes de mandar
+            f = min(1.6, self.LIMITE_AMPLIAR / img.shape[1]) if img.shape[1] < 800 else 1.0
+            f = max(1.0, f)
+            for a, b in faixas_de_conteudo(img, int(self.ALTURA_MAX / f)):
+                pedacos.append((i, a, b, f))
         antes = self.pedidos
-        res = self._ler_pedacos([imgs[i][a:b] for i, a, b in pedacos])
+        pecas = []
+        for i, a, b, f in pedacos:
+            p = imgs[i][a:b]
+            if f > 1.0:
+                im = Image.fromarray(p)
+                p = np.asarray(im.resize((int(im.width * f), int(im.height * f)), Image.BICUBIC))
+            pecas.append(p)
+        res = self._ler_pedacos(pecas)
+        del pecas
         gastos = self.pedidos - antes
         linhas: list[list[Linha]] = [[] for _ in imgs]
         ok = [True] * len(imgs)
-        for (i, a, _), (achados, deu) in zip(pedacos, res):
+        for (i, a, _, f), (achados, deu) in zip(pedacos, res):
             if not deu:
                 ok[i] = False
             for x1, y1, x2, y2, texto in achados:
-                linhas[i].append(Linha(x1, y1 + a, x2, y2 + a, texto, 1.0))
+                linhas[i].append(Linha(x1 / f, y1 / f + a, x2 / f, y2 / f + a, texto, 1.0))
         resultados = [(remover_duplicadas(l), k) for l, k in zip(linhas, ok)]
         if self.esgotado:
             return resultados
@@ -1267,9 +1337,12 @@ class CacheOCR:
 
     def get(self, k: str) -> list[Linha] | None:
         dados = ler_json(self.pasta / f"{k}.json", None)
-        if dados is None:
+        if not isinstance(dados, list):
             return None
-        return [Linha(*d) for d in dados]
+        try:
+            return [Linha(*d) for d in dados]
+        except (TypeError, ValueError):
+            return None                   # cache velho/corrompido: lê de novo
 
     def put(self, k: str, linhas: list[Linha]):
         try:
@@ -1473,6 +1546,13 @@ class Tradutor:
         n = len(re.findall(f"[{letras}]", saida))
         return n > 0.3 * max(1, len(re.sub(r"\s", "", saida)))
 
+    def _suspeita(self, entrada: str, saida: str) -> bool:
+        """Tradução sem letras, ou muito maior que o original."""
+        if not any(c.isalpha() for c in saida) and any(c.isalpha() for c in entrada):
+            return True
+        fator = 6 if IDIOMAS[self.idioma_origem][2] else 4
+        return len(saida) > fator * len(entrada) + 20
+
     def traduzir(self, textos: list[str]) -> list[str]:
         self.falhou = False
         faltam = [t for t in dict.fromkeys(textos) if self._k(t) not in self.cache]
@@ -1494,6 +1574,17 @@ class Tradutor:
                 partes = None                     # alguma fala do lote: vê uma a uma
             except Exception as e:
                 log(f"[!] Falha ao traduzir: {e}")
+            if partes is not None and len(partes) == len(lote) and len(lote) > 1:
+                # lote veio com o número certo de linhas, mas alguma pode ter
+                # 'escorregado' (tradução de uma fala colada na outra): refaz só ela
+                for j, (t, p) in enumerate(zip(lote, partes)):
+                    if self._suspeita(t, p):
+                        try:
+                            partes[j] = self._pedido(t).replace("\n", " ").strip()
+                        except Intraduzivel:
+                            partes[j] = INTRADUZIVEL
+                        except Exception:
+                            pass
             if partes is None or len(partes) != len(lote):
                 # o lote falhou ou veio bagunçado: um por um (cada um vale sozinho)
                 partes = []
@@ -1547,6 +1638,7 @@ def montar_original(grupo: Grupo, idioma: str) -> str:
         else:
             texto += sep + t
     texto = " ".join(texto.split()) if sep else texto
+    texto = limpar_ocr(texto, idioma)
     if idioma == "en" and _e_maiusculo(texto):
         texto = caixa_de_frase(texto)     # tradutor erra menos sem CAPS LOCK
     return texto
@@ -1569,6 +1661,209 @@ def vale_traduzir(texto: str) -> bool:
     # 'ー'/'〜' (prolongamento) e afins sozinhos não são fala
     letras = [c for c in texto if c.isalpha() and c not in "ーｰ〜～ッっ"]
     return len(letras) >= 1 and not re.fullmatch(r"[\W\d_]*[A-Za-z]?[\W\d_]*", texto)
+
+
+# --------------------------------------------------------------------------
+# Onomatopeias (SFX): o tradutor automático erra muito ('쾅' -> 'Kwang',
+# 'ドキドキ' -> 'Doki doki'). Dicionário: (português, inglês, espanhol).
+# Uma unidade só; repetições ('두근두근', 'ドンドン') são montadas sozinhas.
+# --------------------------------------------------------------------------
+
+_SFX_KO = {
+    "쾅": ("BUM", "BOOM", "BUM"), "꽝": ("BUM", "BOOM", "BUM"), "콰앙": ("BUM", "BOOM", "BUM"),
+    "콰광": ("KABUM", "KABOOM", "KABUM"), "펑": ("BUM", "BOOM", "BUM"),
+    "쿵": ("TUM", "THUD", "PUM"), "쿠궁": ("RUMMM", "RUMBLE", "RUMMM"),
+    "쿠구궁": ("RUMMM", "RUMBLE", "RUMMM"), "우르르": ("RUMMM", "RUMBLE", "RUMMM"),
+    "퍽": ("PAF", "WHAM", "PAF"), "퍼억": ("PAF", "WHAM", "PAF"), "팍": ("PÁ", "WHAM", "PAF"),
+    "빡": ("PÁ", "WHACK", "PAF"), "탁": ("TAC", "TAP", "TAC"), "툭": ("TUC", "TAP", "TOC"),
+    "짝": ("PÁ", "SLAP", "ZAS"), "찰싹": ("PLAFT", "SLAP", "ZAS"),
+    "휙": ("VUSH", "WHOOSH", "ZAS"), "휘익": ("VUSH", "WHOOSH", "ZAS"),
+    "슉": ("VUSH", "SWISH", "ZAS"), "쉭": ("VUSH", "SWISH", "ZAS"), "쓱": ("SHUP", "SWISH", "ZAS"),
+    "두근": ("TUM", "BA-DUM", "PUM"), "철컥": ("CLIC", "CLICK", "CLIC"),
+    "딸깍": ("CLIC", "CLICK", "CLIC"), "찰칵": ("CLIC", "CLICK", "CLIC"),
+    "똑": ("TOC", "KNOCK", "TOC"), "쨍그랑": ("CRASH", "CRASH", "CRASH"),
+    "와장창": ("CRASH", "CRASH", "CRASH"), "꿀꺽": ("GLUP", "GULP", "GLUP"),
+    "헉": ("HÃ!", "GASP", "¡AH!"), "흠": ("HUM", "HMM", "HUM"), "흑": ("SNIF", "SOB", "SNIF"),
+    "훌쩍": ("SNIF", "SNIFF", "SNIF"), "쪽": ("SMACK", "SMOOCH", "MUAC"),
+    "번쩍": ("FLASH", "FLASH", "FLASH"), "반짝": ("BRILHO", "SPARKLE", "BRILLO"),
+    "끼익": ("IIIC", "SCREECH", "CHIRRIDO"), "부웅": ("VRUM", "VROOM", "BRUM"),
+    "따르릉": ("TRIM", "RING", "RIIING"), "띵동": ("DING DONG", "DING DONG", "DING DONG"),
+    "뚜벅": ("TAP", "STEP", "TAP"), "터벅": ("TAP", "STEP", "TAP"), "저벅": ("TAP", "STEP", "TAP"),
+    "쿨쿨": ("ZZZ", "ZZZ", "ZZZ"), "드르렁": ("ZZZ", "SNORE", "ZZZ"),
+    "덜덜": ("TREME", "SHIVER", "TIEMBLA"), "부들": ("TREME", "TREMBLE", "TIEMBLA"),
+    "움찔": ("SUSTO", "FLINCH", "SOBRESALTO"), "멈칫": ("PARA", "FREEZE", "SE DETIENE"),
+    "끄덕": ("ACENA", "NOD", "ASIENTE"), "빤히": ("ENCARA", "STARE", "MIRADA"),
+    "씨익": ("SORRISINHO", "SMIRK", "SONRISA"), "방긋": ("SORRISO", "SMILE", "SONRISA"),
+    "꽉": ("APERTA", "SQUEEZE", "APRIETA"), "덥석": ("AGARRA", "GRAB", "AGARRA"),
+    "쏴아": ("SHAAA", "SPLASH", "SHAAA"), "첨벙": ("SPLASH", "SPLASH", "SPLASH"),
+    "콜록": ("COF", "COUGH", "COF"), "에취": ("ATCHIM", "ACHOO", "ACHÍS"),
+    "꼬르륵": ("RONC", "GROWL", "GRRR"), "부스럭": ("CRESC", "RUSTLE", "CRUJE"),
+    "와": ("UAU", "WOW", "GUAU"), "엥": ("HÃ", "HUH", "EH"),
+}
+_SFX_JA = {   # chaves em katakana, sem ッ/ー (normalizado antes da busca)
+    "ドン": ("BUM", "BOOM", "BUM"), "ドカン": ("KABUM", "KABOOM", "KABUM"),
+    "ドカ": ("POW", "POW", "PAF"), "バン": ("BAM", "BANG", "BAM"), "ガン": ("BAM", "BANG", "BAM"),
+    "ゴン": ("POC", "BONK", "POC"), "ゴ": ("POC", "BONK", "POC"), "ドキ": ("TUM", "BA-DUM", "PUM"),
+    "ドクン": ("TUM", "BA-DUMP", "PUM"), "バキ": ("CRACK", "CRACK", "CRAC"),
+    "ボキ": ("CRACK", "CRACK", "CRAC"), "メキ": ("CREC", "CREAK", "CREC"),
+    "ガシャン": ("CRASH", "CRASH", "CRASH"), "ガシャ": ("CRASH", "CRASH", "CRASH"),
+    "ガタ": ("TREC", "RATTLE", "TRAC"), "パン": ("PÁ", "SLAP", "PAF"),
+    "パチ": ("PLAC", "SNAP", "PLAC"), "バタ": ("PLAFT", "THUD", "PLAF"), "ドサ": ("TUM", "THUD", "PUM"),
+    "スッ": ("SUSH", "SWISH", "ZAS"), "ス": ("SUSH", "SWISH", "ZAS"), "シュ": ("VUSH", "WHOOSH", "ZAS"),
+    "ヒュ": ("FIUUU", "WHOOSH", "FIUUU"), "ズバ": ("ZÁS", "SLASH", "ZAS"),
+    "ザシュ": ("ZÁS", "SLASH", "ZAS"), "ピカ": ("FLASH", "FLASH", "DESTELLO"),
+    "キラ": ("BRILHO", "SPARKLE", "BRILLO"), "ブル": ("TREME", "SHIVER", "TIEMBLA"),
+    "ゾク": ("ARREPIO", "SHIVER", "ESCALOFRÍO"), "イラ": ("GRR", "GRR", "GRR"),
+    "ムカ": ("GRR", "GRR", "GRR"), "ズキ": ("LATEJA", "THROB", "PUNZADA"),
+    "ジ": ("ENCARA", "STARE", "MIRADA"), "ジロ": ("ENCARA", "GLARE", "MIRADA"),
+    "ニコ": ("SORRISO", "SMILE", "SONRISA"), "ニヤ": ("SORRISINHO", "SMIRK", "SONRISA"),
+    "ギュ": ("APERTA", "SQUEEZE", "APRIETA"), "ガシ": ("AGARRA", "GRAB", "AGARRA"),
+    "ビク": ("SUSTO", "FLINCH", "SOBRESALTO"), "ハ": ("HÃ!", "GASP", "¡AH!"),
+    "ゴク": ("GLUP", "GULP", "GLUP"), "ゴクリ": ("GLUP", "GULP", "GLUP"),
+    "ペコ": ("REVERÊNCIA", "BOW", "REVERENCIA"), "コク": ("ACENA", "NOD", "ASIENTE"),
+    "シン": ("SILÊNCIO", "SILENCE", "SILENCIO"), "ポン": ("TAP", "PAT", "TAP"),
+    "トン": ("TOC", "TAP", "TOC"), "コン": ("TOC", "KNOCK", "TOC"),
+    "カチ": ("CLIC", "CLICK", "CLIC"), "カチャ": ("CLIC", "CLICK", "CLIC"),
+    "ピンポン": ("DING DONG", "DING DONG", "DING DONG"), "チュ": ("SMACK", "SMOOCH", "MUAC"),
+    "グ": ("RONC", "GROWL", "GRRR"), "ゴロ": ("TRUUM", "RUMBLE", "TRUUM"),
+    "ザザ": ("SHAAA", "SPLASH", "SHAAA"), "ボ": ("FUUU", "FWOOSH", "FUUU"),
+    "ゴゴゴ": ("", "", ""),           # 'aura ameaçadora': fica como no original
+}
+_SFX_ZH = {
+    "轰": ("BUM", "BOOM", "BUM"), "轟": ("BUM", "BOOM", "BUM"), "砰": ("PÁ", "BANG", "PUM"),
+    "嘭": ("PUM", "BANG", "PUM"), "咚": ("TUM", "THUD", "PUM"), "啪": ("PÁ", "SLAP", "ZAS"),
+    "咔": ("CLIC", "CLICK", "CLIC"), "咔嚓": ("CRACK", "CRACK", "CRAC"),
+    "喀嚓": ("CRACK", "CRACK", "CRAC"), "嗖": ("VUSH", "WHOOSH", "ZAS"),
+    "唰": ("VUSH", "SWISH", "ZAS"), "噗": ("PUF", "PFFT", "PUF"), "哗": ("SHAAA", "SPLASH", "SHAAA"),
+    "嘩": ("SHAAA", "SPLASH", "SHAAA"), "咕噜": ("GLUP", "GULP", "GLUP"),
+    "咕嘟": ("GLUP", "GULP", "GLUP"), "扑通": ("TUM", "THUMP", "PUM"),
+    "噗通": ("TUM", "THUMP", "PUM"), "怦": ("TUM", "BA-DUM", "PUM"),
+    "嘀嗒": ("TIC-TAC", "TICK-TOCK", "TIC-TAC"), "叮": ("DING", "DING", "DING"),
+    "叮咚": ("DING DONG", "DING DONG", "DING DONG"), "呜": ("BUÁ", "SOB", "BUA"),
+    "嗚": ("BUÁ", "SOB", "BUA"), "哼": ("HMPF", "HMPH", "HMPF"), "嗯": ("HUM", "HMM", "MMM"),
+    "哇": ("UAU", "WOW", "GUAU"), "咳": ("COF", "COUGH", "COF"), "嘶": ("SSS", "HISS", "SSS"),
+    "呼": ("UFA", "PHEW", "UF"), "啧": ("TSC", "TSK", "TSK"), "嘖": ("TSC", "TSK", "TSK"),
+}
+_SFX_EN = {
+    "boom": ("BUM", "", "BUM"), "bam": ("BAM", "", "BAM"), "bang": ("BANG", "", "BANG"),
+    "crash": ("CRASH", "", "CRASH"), "thud": ("TUM", "", "PUM"), "whoosh": ("VUSH", "", "ZAS"),
+    "slam": ("BLAM", "", "PLAM"), "knock": ("TOC", "", "TOC"), "click": ("CLIC", "", "CLIC"),
+    "gasp": ("ARFA", "", "JADEO"), "sigh": ("SUSPIRO", "", "SUSPIRO"), "gulp": ("GLUP", "", "GLUP"),
+    "sniff": ("SNIF", "", "SNIF"), "crack": ("CRACK", "", "CRAC"), "thump": ("TUM", "", "PUM"),
+    "ba-dump": ("TUM-TUM", "", "PUM-PUM"), "slash": ("ZÁS", "", "ZAS"), "grab": ("AGARRA", "", "AGARRA"),
+    "stare": ("ENCARA", "", "MIRADA"), "nod": ("ACENA", "", "ASIENTE"), "shiver": ("TREME", "", "TIEMBLA"),
+    "cough": ("COF", "", "COF"), "growl": ("GRRR", "", "GRRR"), "smirk": ("SORRISINHO", "", "SONRISA"),
+}
+_SFX = {"ko": _SFX_KO, "ja": _SFX_JA, "zh": _SFX_ZH, "zh-tw": _SFX_ZH, "en": _SFX_EN}
+_RISO = {"ko": "ㅋㅎ하히흐헤호크키큭킥", "ja": "ハヒフヘホ", "zh": "哈嘿呵嘻", "zh-tw": "哈嘿呵嘻"}
+_RISO_SAIDA = {"pt": "HAHAHA", "en": "HAHAHA", "es": "JAJAJA"}
+
+
+def _normalizar_sfx(texto: str, idioma: str) -> str:
+    t = re.sub(r"[\s!?！？.…。・~〜～♪♡♥★☆、,\-—ー]+", "", texto)
+    if idioma == "ja":
+        t = "".join(chr(ord(c) + 0x60) if "ぁ" <= c <= "ゖ" else c for c in t)
+        t = t.replace("ッ", "").replace("ｯ", "")
+    elif idioma == "en":
+        t = t.lower()
+    return t
+
+
+def traduzir_sfx(texto: str, idioma: str, destino: str) -> str | None:
+    """Tradução de onomatopeia pelo dicionário, ou None se não for uma.
+    Rápido (só busca em dicionário)."""
+    tabela = _SFX.get(idioma)
+    if not tabela:
+        return None
+    t = _normalizar_sfx(texto, idioma)
+    if not t or len(t) > 12:
+        return None
+    col = {"pt": 0, "en": 1, "es": 2}.get(destino.split("-")[0].lower(), 1)
+    if idioma == "en" and col == 1:
+        return None                        # inglês -> inglês: nada a fazer
+    exclama = ("?" if re.search(r"[?？]", texto) else "") + \
+              ("!" if re.search(r"[!！]", texto) else "")
+    riso = _RISO.get(idioma)
+    if riso and len(t) >= 2 and all(c in riso for c in t):
+        return _RISO_SAIDA.get(destino.split("-")[0].lower(), "HAHAHA") + exclama
+
+    def pegar(chave):
+        v = tabela.get(chave)
+        return None if v is None else (v[col] or v[0])   # "" = manter original
+
+    s = pegar(t)
+    if s is None:
+        # repetição de uma unidade: 두근두근, ドンドン, 咚咚咚
+        for n in range(1, min(4, len(t) // 2) + 1):
+            u = t[:n]
+            if len(t) % n == 0 and u * (len(t) // n) == t:
+                # 'ゴゴゴゴ' é a entrada 'ゴゴゴ' esticada, não 'ゴ' x4
+                for k in (3, 2):
+                    if tabela.get(u * k) is not None:
+                        v = pegar(u * k)
+                        return (v + exclama) if v and exclama else v
+                base = pegar(u)
+                if base is not None:
+                    s = "" if not base else "-".join([base] * min(3, len(t) // n))
+                    break
+    if s is None:
+        return None
+    if s == "":
+        return ""                          # conhecida, mas fica a original
+    if exclama and not s.endswith(("!", "?")):
+        s += exclama
+    return s
+
+
+def parece_frase(texto: str, idioma: str) -> bool:
+    """Texto sobre a arte que vale traduzir (placa, legenda, pensamento) em
+    vez de onomatopeia curta."""
+    esperadas = IDIOMAS[idioma][2]
+    if esperadas:
+        n = len(re.findall(f"[{esperadas}]", texto))
+        if n < 5:
+            return False
+        t = _normalizar_sfx(texto, idioma)
+        # repetição tipo ゴゴゴゴゴ / 쿵쿵쿵쿵 não é frase
+        return len(set(t)) > max(2, len(t) // 3)
+    palavras = re.findall(f"[{LATINO}]+", texto)
+    return len(palavras) >= 2 and sum(len(p) for p in palavras) >= 6
+
+
+def ordem_de_leitura(grupos: list[Grupo], idioma: str) -> list[Grupo]:
+    """Ordem em que as falas são lidas (o tradutor usa as vizinhas como
+    contexto). Mangá japonês: na mesma faixa, da direita para a esquerda."""
+    gs = sorted(grupos, key=lambda g: (g.caixa[1], g.caixa[0]))
+    if idioma != "ja" or len(gs) < 2:
+        return gs
+    filas: list[list[Grupo]] = []
+    for g in gs:
+        y1, y2 = g.caixa[1], g.caixa[3]
+        if filas:
+            f = filas[-1]
+            fy1, fy2 = min(h.caixa[1] for h in f), max(h.caixa[3] for h in f)
+            sob = min(y2, fy2) - max(y1, fy1)
+            if sob > 0.5 * min(y2 - y1, fy2 - fy1):
+                f.append(g)
+                continue
+        filas.append([g])
+    return [g for f in filas for g in sorted(f, key=lambda h: -h.caixa[2])]
+
+
+def limpar_ocr(texto: str, idioma: str) -> str:
+    """Tira lixo típico do OCR antes de traduzir (o tradutor se confunde)."""
+    t = texto
+    esperadas = IDIOMAS[idioma][2]
+    if idioma == "en":
+        t = re.sub(r"(?<![A-Za-z])\|(?![A-Za-z])", "I", t)     # '| THINK' -> 'I THINK'
+    t = re.sub(r"[|_]+", " " if IDIOMAS[idioma][3] else "", t)
+    if esperadas:
+        # letra latina solta no meio de coreano/japonês/chinês = lixo
+        t = re.sub(f"(?<=[{esperadas}])\\s*[A-Za-z]\\s*(?=[{esperadas}])",
+                   IDIOMAS[idioma][3], t)
+    t = re.sub(r"(\D)\1{3,}", r"\1\1\1", t)                # ㅋㅋㅋㅋㅋㅋ -> ㅋㅋㅋ (número fica)
+    t = re.sub(r"([~〜～])[~〜～]+", r"\1", t)
+    return " ".join(t.split()) if IDIOMAS[idioma][3] else t.strip()
 
 
 def arrumar_traducao(t: str, original: str, estilo: str, origem_maiuscula: bool) -> str:
@@ -1901,6 +2196,13 @@ def cor_do_texto(px: np.ndarray, fundo) -> tuple | None:
     letras = px[dif > 90]
     if len(letras) < max(8, 0.05 * len(px)):
         return None
+    # onomatopeia colorida com contorno preto/branco: a mediana misturaria
+    # as duas cores (sai um 'oliva'); usa só o preenchimento colorido
+    l16 = letras.astype(np.int16)
+    croma = l16.max(axis=1) - l16.min(axis=1)
+    coloridas = letras[croma > 60]
+    if len(coloridas) > 0.25 * len(letras):
+        letras = coloridas
     return tuple(int(c) for c in np.median(letras, axis=0))
 
 
@@ -1916,7 +2218,7 @@ def marcar_tinta(img: np.ndarray, g: Grupo):
     rect = mascara_retangulos(g.linhas, x0, y0, x0 + ww, y0 + hh, 0)
     g.cor_texto = cor_do_texto(img[y0:y0 + hh, x0:x0 + ww][rect], g.cor)
     if g.tipo == "arte":
-        g.tinta = rect
+        g.tinta = tinta_sobre_arte(img[y0:y0 + hh, x0:x0 + ww], g, rect)
         return
     limite = _perto_dos_textos(g.linhas, x0, y0, x0 + ww, y0 + hh)
     jan = img[y0:y0 + hh, x0:x0 + ww]
@@ -1935,6 +2237,32 @@ def marcar_tinta(img: np.ndarray, g: Grupo):
             g.tinta |= dilatar(mordida, 1) & fechado
     livre = rect & ~estr
     r.area = fechar_furinhos(r.area | g.tinta | livre)
+
+
+def tinta_sobre_arte(jan: np.ndarray, g: Grupo, rect: np.ndarray) -> np.ndarray:
+    """Só as letras (preenchimento + contorno) da onomatopeia/texto sobre o
+    desenho, e não o retângulo inteiro: apagar o retângulo e reconstruir
+    'come' a arte de trás (ainda mais sem OpenCV, no celular).
+    None = não deu para isolar as letras (usa o retângulo justo)."""
+    if g.cor_texto is None or not rect.any():
+        return None
+    k = max(2, int(g.corpo * 0.25))
+    perto = dilatar(rect, k)
+    a = jan.astype(np.int16)
+    cor = np.array(g.cor_texto, np.int16)
+    letra = (np.abs(a - cor).max(axis=2) < 70) & perto
+    # só manchas que encostam na caixa do OCR (não pega desenho da mesma cor)
+    letra = propagar(letra, letra & rect, max_iter=60)
+    n_rect = int(rect.sum())
+    if letra.sum() < 0.05 * n_rect:
+        return None                       # não achou as letras
+    # contorno da letra (preto ou branco) colado no preenchimento
+    lum = a[..., 0] * 0.299 + a[..., 1] * 0.587 + a[..., 2] * 0.114
+    borda = dilatar(letra, max(2, k // 2)) & perto & ((lum < 60) | (lum > 210))
+    tinta = dilatar(letra | borda, 1) & perto
+    if tinta.sum() > 0.9 * perto.sum():
+        return None                       # pegou tudo: não é confiável
+    return tinta
 
 
 def regiao_aberta(img: np.ndarray, g: Grupo) -> Regiao:
@@ -2062,9 +2390,16 @@ def reconstruir(img: np.ndarray, x0, y0, x1, y1, mascara: np.ndarray):
         return
     if copiar_textura(img, x0, y0, x1, y1, mascara):
         return
+    # trabalha só no retângulo da máscara (+ margem): bem mais rápido no celular
+    ys, xs = np.nonzero(mascara)
+    mg = 12
+    a0, b0 = max(0, xs.min() - mg), max(0, ys.min() - mg)
+    a1, b1 = min(mascara.shape[1], xs.max() + 1 + mg), min(mascara.shape[0], ys.max() + 1 + mg)
+    x0, y0, x1, y1 = x0 + a0, y0 + b0, x0 + a1, y0 + b1
+    mascara = mascara[b0:b1, a0:a1]
     jan = np.ascontiguousarray(img[y0:y1, x0:x1])
     if cv2 is not None:
-        img[y0:y1, x0:x1] = cv2.inpaint(jan, mascara.astype(np.uint8) * 255, 5,
+        img[y0:y1, x0:x1] = cv2.inpaint(jan, mascara.astype(np.uint8) * 255, 3,
                                         cv2.INPAINT_TELEA)
     else:
         img[y0:y1, x0:x1] = inpaint_simples(jan, mascara)
@@ -2094,7 +2429,10 @@ def limpar_grupo(img: np.ndarray, g: Grupo):
     hh, ww = r.area.shape
     x0, y0, x1, y1 = r.x0, r.y0, r.x0 + ww, r.y0 + hh
     if g.tipo == "arte":
-        mask = mascara_retangulos(g.linhas, x0, y0, x1, y1, max(m, int(g.corpo * 0.3) + 2))
+        if g.tinta is not None and g.tinta.shape == (hh, ww):
+            mask = g.tinta                # só as letras (máscara fina)
+        else:                             # sem máscara fina: retângulo justo
+            mask = mascara_retangulos(g.linhas, x0, y0, x1, y1, 2)
         reconstruir(img, x0, y0, x1, y1, mask)
         return
     apagar = g.tinta.copy() if g.tinta is not None else \
@@ -2121,6 +2459,18 @@ def limpar_grupo(img: np.ndarray, g: Grupo):
             # quase liso (vinheta/degradê leve): pintar chapado deixaria
             # mancha; reconstrói. Só chapa quando é liso de verdade.
             liso = p90 < 8 or (p90 < 30 and _variacao_suave(jan, r.fundo & ~apagar) < 7)
+            # retícula clara (pontinhos espaçados) passa no p90, mas pintar
+            # chapado apaga os pontos num retângulo visível: reconstrói
+            if liso and not r.fechada:
+                # o 'fundo' da inundação já exclui os pontos: mede numa
+                # faixa em volta do texto, fora do que vai ser apagado
+                faixa = mascara_retangulos(g.linhas, x0, y0, x1, y1, int(g.corpo * 0.8) + 4) \
+                    & ~dilatar(apagar, 2)
+                px = jan[faixa]
+                if len(px) > 50:
+                    dv = np.abs(px.astype(np.int16) - np.array(g.cor, np.int16)).max(axis=1)
+                    if (dv > 35).mean() > 0.015:
+                        liso = False
     if liso:
         # halo do JPEG em volta das letras (fraco demais p/ contar como tinta):
         # num fundo liso, repinta a zona toda em volta do texto
@@ -2138,6 +2488,11 @@ def limpar_grupo(img: np.ndarray, g: Grupo):
         sobrou = r.area & ~r.fundo & ~apagar           # desenho que ficou
         livre = fechar_furinhos(r.area & (r.fundo | apagar))
         r.area = livre & ~dilatar(sobrou, 4) if sobrou.any() else livre
+    # nunca menos espaço que o texto original ocupava (senão cai no
+    # 'não coube' e a letra sai por cima dos vizinhos)
+    rect = mascara_retangulos(g.linhas, x0, y0, x1, y1, 0)
+    if (r.area & rect).sum() < 0.8 * rect.sum():
+        r.area = r.area | rect
 
 
 # ==========================================================================
@@ -2476,9 +2831,12 @@ class Resultado:
 
 class Motor:
     def __init__(self, origem: str, destino: str = "pt", fonte: str | None = None,
-                 ocr: str = "auto", chave: str | None = None, estilo: str = "auto"):
+                 ocr: str = "auto", chave: str | None = None, estilo: str = "auto",
+                 sfx: str | None = None):
         self.origem = origem
         self.estilo = estilo
+        sfx = sfx or os.environ.get("TRADUTOR_SFX", "auto")
+        self.sfx = sfx if sfx in ("auto", "traduzir", "manter") else "auto"
         self.leitor = criar_leitor(origem, ocr, chave)
         self.tradutor = Tradutor(origem, destino)
         caminho = achar_fonte(fonte)
@@ -2533,6 +2891,19 @@ class Motor:
 
     def processar(self, img_pil: Image.Image) -> Resultado:
         img_pil = preparar_imagem(img_pil)
+        try:
+            return self._processar_inteira(img_pil)
+        except MemoryError:
+            # celular com pouca RAM: reduz a página e tenta uma vez
+            if img_pil.width <= 1100:
+                raise
+            f = 1100 / img_pil.width
+            log("[!] Pouca memória: reduzindo a página e tentando de novo.")
+            menor = img_pil.resize((1100, max(1, int(img_pil.height * f))), Image.BICUBIC)
+            del img_pil
+            return self._processar_inteira(menor)
+
+    def _processar_inteira(self, img_pil: Image.Image) -> Resultado:
         if img_pil.height <= self.SEGMENTO * 4 // 3:
             return self._processar(img_pil)
         # imagem gigante: corta em faixas sem texto (economiza memória no
@@ -2572,10 +2943,36 @@ class Motor:
         if not grupos:
             return Resultado(img_pil, "sem_texto" if ocr_ok else "falha_ocr")
 
-        traducoes = self.tradutor.traduzir([g.original for g in grupos])
+        # onomatopeias: dicionário primeiro; texto na arte que não é frase
+        # nem está no dicionário fica como no original (não estraga o desenho)
+        destino = self.tradutor.destino
+        prontas: dict[int, str] = {}
+        falas, frases_arte = [], []
+        for g in grupos:
+            if g.tipo == "arte" and self.sfx == "manter":
+                continue                      # nunca mexe em texto sobre a arte
+            sfx = traduzir_sfx(g.original, self.origem, destino)
+            if sfx is not None and (g.tipo == "arte" or len(g.linhas) == 1):
+                prontas[id(g)] = sfx
+            elif g.tipo == "arte":
+                if self.sfx == "traduzir" or parece_frase(g.original, self.origem):
+                    frases_arte.append(g)
+            else:
+                falas.append(g)
+        falas = ordem_de_leitura(falas, self.origem)
+        self.tradutor.falhou = False          # não herda falha da página anterior
+        trad_falas = self.tradutor.traduzir([g.original for g in falas]) if falas else []
+        falhou_falas = self.tradutor.falhou
+        trad_arte = self.tradutor.traduzir([g.original for g in frases_arte]) if frases_arte else []
+        self.tradutor.falhou = self.tradutor.falhou or falhou_falas
+        traducao = {id(g): t for g, t in zip(falas, trad_falas)}
+        traducao.update({id(g): t for g, t in zip(frases_arte, trad_arte)})
+        traducao.update(prontas)
+
         maiusc_origem = sum(_e_maiusculo(l.texto) for l in linhas) > len(linhas) / 2
         validos = []
-        for g, t in zip(grupos, traducoes):
+        for g in grupos:
+            t = traducao.get(id(g), "")
             if not t:
                 continue          # sem tradução: deixa o original intacto
             g.traducao = self.fonte.limpar(
@@ -2587,26 +2984,55 @@ class Motor:
         # referência da página: cada LINHA conta (grupos de 1 palavra oscilam)
         corpos = [l.corpo for g in validos if g.tipo != "arte" for l in g.linhas]
         corpo_pag = float(np.median(corpos)) if corpos else 0
+        # teto SEMPRE ativo (antes só valia com 3+ balões): nada de letra gigante
+        teto_fala = W / 22
+        if corpo_pag:
+            teto_fala = min(teto_fala, max(1.35 * corpo_pag, W / 70))
+        teto_arte = W / 10 if not corpo_pag else min(W / 10, max(3 * corpo_pag, W / 30))
         for g in validos:
-            base = g.corpo if g.tipo == "arte" else max(g.corpo, 0.9 * corpo_pag)
+            if g.tipo == "arte":
+                base = min(g.corpo, teto_arte)
+            else:
+                base = min(max(g.corpo, 0.9 * corpo_pag), teto_fala)
             g.tamanho_max = max(10, self.fonte.tamanho_para_maiuscula(base * 1.02))
+        self._caixas = [(id(g), g.caixa) for g in validos]
+        prontos = []
         for g in validos:            # limpa antes: define o espaço livre real
-            limpar_grupo(img, g)
+            r = g.regiao
+            hh, ww = r.area.shape
+            copia = img[r.y0:r.y0 + hh, r.x0:r.x0 + ww].copy()
+            area = r.area.copy()
+            try:
+                limpar_grupo(img, g)
+                prontos.append(g)
+            except Exception as e:    # um balão ruim não estraga a página
+                log(f"   [!] balão pulado na limpeza ({e!r})")
+                img[r.y0:r.y0 + hh, r.x0:r.x0 + ww] = copia
+                r.area = area
+        validos = prontos
         smin_pag = max(9, int(min(W, 1600) / 105))
         for g in validos:
-            g.plano = self._planejar(g, smin_pag)
-        tams = [g.plano.tam for g in validos if g.tipo == "balao" and not g.plano.transbordou]
+            try:
+                g.plano = self._planejar(g, smin_pag)
+            except Exception as e:
+                log(f"   [!] balão sem encaixe ({e!r})")
+                g.plano = None
+        tams = [g.plano.tam for g in validos if g.plano and g.tipo == "balao"
+                and not g.plano.transbordou]
         if len(tams) >= 3:
             ref = float(np.median(tams))
             for g in validos:
-                if g.tipo == "arte":
+                if g.tipo == "arte" or g.plano is None:
                     continue      # onomatopeia pode (e deve) ser grande
                 if g.plano.tam > ref * 1.3 and g.tamanho_max > ref * 1.3:
                     g.tamanho_max = int(ref * 1.3)
-                    g.plano = self._planejar(g, smin_pag)
+                    try:
+                        g.plano = self._planejar(g, smin_pag)
+                    except Exception:
+                        pass
 
         saida = Image.fromarray(img)
-        desenhar(saida, validos, self.fonte, self.estilo)
+        desenhar(saida, [g for g in validos if g.plano is not None], self.fonte, self.estilo)
         estado = "ok" if ocr_ok and not self.tradutor.falhou else (
             "falha_traducao" if ocr_ok else "falha_ocr")
         return Resultado(saida, estado, len(validos))
@@ -2619,8 +3045,24 @@ class Motor:
         pad = max(3.0, 0.09 * min(bw, bh)) if g.tipo == "balao" else 2.0
         smin = min(max(smin_pag, int(g.tamanho_max * 0.55)), g.tamanho_max)
         smin = max(8, smin)
-        return self.diag.encaixar(g.traducao, r, centros_candidatos(g),
-                                  smin, max(smin, g.tamanho_max), pad)
+        centros = centros_candidatos(g)
+        p = self.diag.encaixar(g.traducao, r, centros, smin, max(smin, g.tamanho_max), pad)
+        if p.transbordou and smin > 7:
+            # não coube: tenta com letra menor e menos margem antes de
+            # recorrer a um balão extra por cima
+            smin2 = max(7, int(smin * 0.7))
+            p2 = self.diag.encaixar(g.traducao, r, centros[:2], smin2, smin, pad * 0.5)
+            if not p2.transbordou:
+                return p2
+            p = p2
+        if p.balao_extra:
+            # a elipse não pode tampar outro balão/texto da página
+            ex = p.balao_extra
+            for gid, (a, b, c, d) in getattr(self, "_caixas", []):
+                if gid != id(g) and a < ex[2] and c > ex[0] and b < ex[3] and d > ex[1]:
+                    p.balao_extra = None
+                    break
+        return p
 
 
 # ==========================================================================
@@ -2717,7 +3159,8 @@ def cmd_traduzir(args):
     for velho in saida.glob("*.jpg"):      # páginas de uma rodada anterior
         if re.fullmatch(r"\d{3,5}(-\d+)?\.jpg", velho.name):
             velho.unlink(missing_ok=True)
-    motor = Motor(args.de, args.para, args.fonte, args.ocr, args.chave, args.estilo)
+    motor = Motor(args.de, args.para, args.fonte, args.ocr, args.chave, args.estilo,
+                  getattr(args, "sfx", None))
     falhas = 0
     for i, (nome, dados) in enumerate(paginas, 1):
         if (i - 1) % 8 == 0:              # lê 8 páginas por vez: menos pedidos
@@ -2732,11 +3175,19 @@ def cmd_traduzir(args):
         if img is None:
             log("   imagem inválida, pulando")
             continue
-        res = motor.processar(img)
+        try:
+            res = motor.processar(img)
+        except Exception as e:            # uma página ruim não derruba o capítulo
+            log(f"   [!] erro nesta página ({e!r}); mantendo a original")
+            res = Resultado(preparar_imagem(img), "falha_traducao")
         if res.estado.startswith("falha"):
             falhas += 1
             log(f"   ⚠ {res.estado}")
-        salvar_pagina(res.imagem, saida, f"{i:03d}" if len(paginas) < 1000 else f"{i:05d}", 92)
+        try:
+            salvar_pagina(res.imagem, saida, f"{i:03d}" if len(paginas) < 1000 else f"{i:05d}", 92)
+        except OSError as e:
+            log(f"   [!] não consegui salvar ({e}); espaço no aparelho?")
+            falhas += 1
     if args.cbz:
         cbz = saida.with_suffix(".cbz")
         with zipfile.ZipFile(cbz, "w") as z:
@@ -2906,7 +3357,7 @@ class Trabalhador(threading.Thread):
         k = (de, para)
         if k not in self.motores:
             self.motores[k] = Motor(de, para, self.args.fonte, self.args.ocr,
-                                    self.args.chave)
+                                    self.args.chave, sfx=getattr(self.args, "sfx", None))
         m = self.motores[k]
         m.estilo = estilo
         if hasattr(m.leitor, "esgotado"):
@@ -2979,10 +3430,11 @@ class Trabalhador(threading.Thread):
                     res = m.processar(img)
                     salvar_pagina(res.imagem, pasta, k)
                     est["paginas"][k] = res.estado
-                except OSError:
+                except OSError as e:
                     if not pasta.is_dir():
                         return
-                    raise
+                    log(f"[!] Página {k}: não consegui salvar ({e}); espaço no aparelho?")
+                    est["paginas"][k] = "falha_traducao"
                 except Exception as e:
                     log(f"[!] Página {k} deu erro: {e!r}")
                     est["paginas"][k] = "falha_traducao"
@@ -3016,7 +3468,78 @@ def ip_local() -> str:
 
 
 def no_termux() -> bool:
-    return "com.termux" in os.environ.get("PREFIX", "")
+    """Termux da Play Store ou do F-Droid (os dois usam o pacote com.termux)."""
+    if os.environ.get("TERMUX_VERSION") or os.environ.get("TERMUX_APP__PACKAGE_NAME"):
+        return True
+    return any("com.termux" in os.environ.get(v, "") for v in ("PREFIX", "HOME"))
+
+
+_PLATAFORMA: str | None = None
+
+
+def plataforma() -> str:
+    """'termux' (Android), 'ish' (iOS, Alpine emulado), 'ashell' (iOS,
+    a-Shell/Pyto: sem subprocess) ou 'pc'."""
+    global _PLATAFORMA
+    if _PLATAFORMA is not None:
+        return _PLATAFORMA
+    p = "pc"
+    try:
+        maq = os.uname().machine if hasattr(os, "uname") else ""
+    except Exception:
+        maq = ""
+    if no_termux():
+        p = "termux"
+    elif sys.platform == "ios" or maq.startswith(("iPhone", "iPad", "iPod")) \
+            or os.environ.get("APPDIR", "").find("a-Shell") >= 0:
+        p = "ashell"
+    else:
+        try:
+            if Path("/etc/alpine-release").exists() and \
+                    "ish" in Path("/proc/version").read_text(errors="ignore").lower():
+                p = "ish"
+        except OSError:
+            pass
+        if p == "pc" and Path("/etc/alpine-release").exists() and \
+                os.environ.get("ISH_VERSION"):
+            p = "ish"
+    _PLATAFORMA = p
+    return p
+
+
+def no_celular() -> bool:
+    return plataforma() != "pc"
+
+
+def tem_subprocess() -> bool:
+    """a-Shell (iOS) não deixa criar processos."""
+    return plataforma() != "ashell"
+
+
+def abrir_navegador(url: str) -> bool:
+    """Abre o navegador do celular. Não precisa do app Termux:API."""
+    if tem_subprocess():
+        for cmd in (["termux-open-url", url],
+                    ["am", "start", "-a", "android.intent.action.VIEW", "-d", url]):
+            if not shutil.which(cmd[0]):
+                continue
+            try:
+                if subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                  timeout=10).returncode == 0:
+                    return True
+            except (OSError, subprocess.SubprocessError):
+                pass
+    if plataforma() == "ashell":
+        try:                                   # a-Shell: comando 'open'
+            if os.system(f"open '{url}'") == 0:
+                return True
+        except Exception:
+            pass
+    try:
+        import webbrowser
+        return bool(webbrowser.open(url))
+    except Exception:
+        return False
 
 
 def limpar_cache_ocr(dias: int = 45):
@@ -3224,14 +3747,16 @@ def cmd_web(args):
             abort(404)
         return send_file(arq, max_age=3600)
 
-    if shutil.which("termux-wake-lock"):
+    if tem_subprocess() and shutil.which("termux-wake-lock"):
         try:   # impede o Android de pausar o Termux com a tela apagada
             subprocess.Popen(["termux-wake-lock"])
             log("[i] termux-wake-lock ativado (pode apagar a tela).")
         except Exception:
             pass
+    if plataforma() in ("ish", "ashell"):
+        log("[i] iOS: deixe o app aberto (o iOS pausa apps em segundo plano).")
     # no celular: só o próprio aparelho acessa (Wi-Fi público não vê a biblioteca)
-    host = args.host or ("127.0.0.1" if no_termux() else "0.0.0.0")
+    host = args.host or ("127.0.0.1" if no_celular() else "0.0.0.0")
     porta = porta_livre(args.porta, host)
     log("\n" + "=" * 56)
     log(f"  Abra no navegador:  http://127.0.0.1:{porta}")
@@ -3240,13 +3765,18 @@ def cmd_web(args):
     else:
         log("  (só este aparelho acessa; para liberar na rede: --host 0.0.0.0)")
     log("=" * 56 + "\n")
+    if no_celular():                      # abre a página quando o servidor já estiver no ar
+        threading.Timer(1.5, abrir_navegador, args=(f"http://127.0.0.1:{porta}",)).start()
     app.run(host=host, port=porta, threaded=True)
 
 
 def sistema_bloqueia_pip() -> bool:
     """Python do sistema com PEP 668 (Debian/Ubuntu novos) fora de um venv."""
-    if no_termux() or sys.platform.startswith("win") or sys.prefix != sys.base_prefix:
+    if plataforma() in ("termux", "ashell") or sys.platform.startswith("win") \
+            or sys.prefix != sys.base_prefix:
         return False
+    if plataforma() == "ish":
+        return False          # no iSH usamos --break-system-packages se preciso
     try:
         import sysconfig
         return Path(sysconfig.get_paths()["stdlib"], "EXTERNALLY-MANAGED").exists()
@@ -3256,10 +3786,110 @@ def sistema_bloqueia_pip() -> bool:
 
 def _rodar(cmd: list[str]) -> bool:
     log("   $ " + " ".join(cmd))
+    if not tem_subprocess():
+        if cmd[:3] == [sys.executable, "-m", "pip"]:
+            try:                              # a-Shell: pip roda no próprio processo
+                import runpy
+                velho = sys.argv
+                sys.argv = ["pip"] + cmd[3:]
+                try:
+                    runpy.run_module("pip", run_name="__main__")
+                except SystemExit as e:
+                    return not e.code
+                finally:
+                    sys.argv = velho
+                return True
+            except Exception as e:
+                log(f"[!] pip falhou: {e}")
+                return False
+        try:
+            return os.system(" ".join(cmd)) == 0
+        except Exception:
+            return False
     try:
         return subprocess.call(cmd) == 0
-    except FileNotFoundError:
+    except (OSError, subprocess.SubprocessError):
         return False
+
+
+# (módulo importado, pacote do Termux, pacote do pip, pacote do iSH/Alpine)
+DEPENDENCIAS = [
+    ("numpy", "python-numpy", "numpy", "py3-numpy"),
+    ("PIL", "python-pillow", "pillow", "py3-pillow"),
+    ("requests", None, "requests", "py3-requests"),
+    ("deep_translator", None, "deep-translator", None),
+    ("flask", None, "flask", "py3-flask"),
+]
+
+
+def _tem_modulo(modulo: str) -> bool:
+    """Testa num Python novo (enxerga o que acabou de ser instalado).
+    Sem subprocess (a-Shell): procura no próprio processo."""
+    if tem_subprocess():
+        try:
+            return subprocess.call([sys.executable, "-c", f"import {modulo}"],
+                                   stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, timeout=120) == 0
+        except (OSError, subprocess.SubprocessError):
+            pass
+    try:
+        import importlib
+        import importlib.util
+        importlib.invalidate_caches()
+        return importlib.util.find_spec(modulo) is not None
+    except Exception:
+        return False
+
+
+def cmd_preparar(args):
+    """Instala o que o tradutor precisa. No Termux tenta o pkg e, se o pacote
+    não existir (o repositório da Play Store pode ter menos pacotes), usa o pip."""
+    pip = [sys.executable, "-m", "pip", "install"]
+    if sistema_bloqueia_pip():
+        log("[!] Este Linux não deixa instalar pacotes no Python do sistema\n"
+            "    (Debian 12+/Ubuntu 23.04+). Crie um ambiente virtual antes:\n"
+            "      python3 -m venv ~/tradutor-venv\n"
+            "      source ~/tradutor-venv/bin/activate\n"
+            "    e rode de novo:  python tradutor_manga.py preparar")
+        return
+    faltando = [d for d in DEPENDENCIAS if not _tem_modulo(d[0])]
+    if not faltando:
+        log("✓ Já está tudo instalado.")
+        return
+    termux = plataforma() == "termux"
+    ish = plataforma() == "ish"
+    if plataforma() == "ashell":
+        log("[i] iOS (a-Shell): numpy e Pillow já vêm no app; instalando o resto pelo pip.")
+    if termux and any(d[1] for d in faltando):
+        _rodar(["pkg", "update", "-y"])
+    if ish:
+        log("[i] iOS (iSH): usando o apk (pacotes prontos, sem compilar).")
+        _rodar(["apk", "update"])
+        _rodar(["apk", "add", "py3-pip"])
+        # variável (e não a opção na linha de comando): pip antigo ignora em vez de falhar
+        os.environ["PIP_BREAK_SYSTEM_PACKAGES"] = "1"
+    compilar_preparado = False
+    for modulo, pacote_termux, pacote_pip, pacote_apk in faltando:
+        log(f"\n==> {pacote_pip}")
+        if termux and pacote_termux and _rodar(["pkg", "install", "-y", pacote_termux]) \
+                and _tem_modulo(modulo):
+            continue
+        if ish and pacote_apk and _rodar(["apk", "add", pacote_apk]) and _tem_modulo(modulo):
+            continue
+        if termux and pacote_termux and not compilar_preparado:
+            # sem o pacote pronto, o pip compila: precisa do compilador e das bibliotecas
+            log("[i] Sem pacote pronto no pkg: compilando pelo pip (pode demorar).")
+            _rodar(["pkg", "install", "-y", "clang", "make", "pkg-config", "libjpeg-turbo",
+                    "libpng", "freetype", "zlib", "libandroid-execinfo"])
+            compilar_preparado = True
+        _rodar(pip + [pacote_pip])
+    ainda = [d[2] for d in DEPENDENCIAS if not _tem_modulo(d[0])]
+    if ainda:
+        log("\n[!] Não consegui instalar: " + ", ".join(ainda) +
+            "\n    Veja a mensagem de erro acima. Se for falta de espaço ou de internet,"
+            "\n    resolva e rode de novo:  python tradutor_manga.py preparar")
+    else:
+        log("\n✓ Tudo pronto. Próximo passo:  python tradutor_manga.py web")
 
 
 def cmd_instalar_ocr(args):
@@ -3272,6 +3902,10 @@ def cmd_instalar_ocr(args):
             "      source ~/tradutor-venv/bin/activate\n"
             "      pip install deep-translator pillow numpy flask requests\n"
             "    e rode de novo:  python tradutor_manga.py instalar-ocr")
+        return
+    if plataforma() in ("ish", "ashell"):
+        log("[i] iOS: o PyTorch (necessário para o EasyOCR) não roda no iSH nem no "
+            "a-Shell.\n    O tradutor usa a nuvem (OCR.space), que funciona bem no iPhone.")
         return
     if no_termux():
         log("Celular (Termux): usando os pacotes do próprio Termux (PyTorch etc.).")
@@ -3317,6 +3951,10 @@ def main():
         p.add_argument("--ocr", choices=["auto", "local", "nuvem"], default="auto",
                        help="local = EasyOCR no PC; nuvem = OCR.space (celular)")
         p.add_argument("--chave", help="chave do OCR.space")
+        p.add_argument("--sfx", choices=["auto", "traduzir", "manter"], default=None,
+                       help="onomatopeias/texto na arte: auto = dicionário, frases "
+                            "traduzidas, o resto fica original (padrão); traduzir = tudo; "
+                            "manter = nunca mexe")
 
     t = sub.add_parser("traduzir", help="traduz imagem, pasta, .zip ou .cbz")
     t.add_argument("entrada")
@@ -3341,12 +3979,19 @@ def main():
                    help="idioma para testar/baixar o modelo (padrão: ko)")
     i.set_defaults(func=cmd_instalar_ocr)
 
+    pr = sub.add_parser("preparar", help="instala numpy, Pillow, Flask etc. (1ª vez)")
+    pr.set_defaults(func=cmd_preparar)
+
     c = sub.add_parser("chave", help="salva sua chave do OCR.space")
     c.add_argument("valor")
     c.set_defaults(func=lambda a: (salvar_chave(a.valor),
                                    log(f"Chave salva em {ARQUIVO_CHAVE}")))
 
     args = ap.parse_args()
+    if _FALTA_BASE is not None and args.cmd not in ("preparar", "chave"):
+        log(f"[!] Falta uma biblioteca: {_FALTA_BASE.name or _FALTA_BASE}\n"
+            "    Rode uma vez:  python tradutor_manga.py preparar")
+        sys.exit(1)
     args.func(args)
 
 
