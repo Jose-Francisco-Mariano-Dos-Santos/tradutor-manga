@@ -1,0 +1,29 @@
+# Flutter/Dart
+app/build/
+app/.dart_tool/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+app/.idea/
+app/*.iml
+app/android/.gradle/
+app/android/.kotlin/
+app/android/local.properties
+app/android/key.properties
+app/android/app/*.jks
+app/android/app/*.keystore
+app/linux/flutter/ephemeral/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# APKs gerados (distribuídos fora do git)
+dist/
+*.apk
+*.aab
+
+# sistema
+.DS_Store
+*.swp
