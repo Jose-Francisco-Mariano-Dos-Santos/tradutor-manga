@@ -1,16 +1,14 @@
-# Fase 1 — Escolha do tradutor (checklist) — concluída (app 1.4.0)
+# Fase 2 — Texto fora de balão: detecção, limpeza e encaixe (checklist)
 
-- [x] Dependências `http`, `flutter_secure_storage`; permissão INTERNET no manifesto principal
-- [x] `lib/servicos/traducao/motor.dart` — interface com `traduzirLote`, `id`, `precisaInternet`; erros HTTP legíveis
-- [x] `lib/servicos/traducao/llm.dart` — prompt de mangá + JSON numerado (comum a Groq/Gemini)
-- [x] `groq.dart`, `deepl.dart` (+ consumo), `microsoft.dart`, `gemini.dart`, `libretranslate.dart`
-- [x] `lib/servicos/tradutor.dart` — cadeia de motores + ML Kit de reserva, aviso, cache por motor, `versaoCache` 3
-- [x] `lib/dados/preferencias.dart` — cadeia/extras em `tradutores.json`, chaves no cofre (secure storage)
-- [x] `Config.tradutor` (motor por capítulo) + processador/ambiente
-- [x] `lib/ui/config.dart` — seção "Tradutor" (ligar, ordem, chave, testar, consumo)
-- [x] `lib/ui/inicio.dart` — escolher tradutor no "Novo capítulo"
-- [x] Testes com `MockClient` (pedido, lote, erros, reserva, chave fora dos arquivos)
-- [x] Script Python: `--tradutor deepl` + `DEEPL_KEY`
-- [x] `scripts/testar.sh`, `scripts/release.sh`, CLAUDE.md (árvore), CHANGELOG, plano, commit + tag
+Reconstrução (não depende de páginas reais):
+- [x] `lib/nucleo/reconstruir.dart` — `difundir` (borrão guiado, pirâmide) e `patchMatch` (multiescala)
+- [x] `reconstruir` (imagem.dart) escolhe por região: textura → difundir (anel liso) → PatchMatch → TELEA
+- [x] Testes sintéticos: degradê, listras/diagonal, sem fonte (cai no TELEA); erro < limiar e < TELEA simples
+- [x] Benchmark AOT (PC: frase 70 ms, onomatopeia 210 ms) (tempo por página no `tool/bench.dart`)
 
-Falta (precisa de você): testar com chaves reais no celular (Groq/DeepL), pelo app de teste.
+Detecção e encaixe (precisa de páginas reais com texto fora de balão):
+- [ ] Classificar `arte`/`liso` também por densidade de bordas e variância local
+- [ ] Tipo `caixa` (legenda em retângulo fechado)
+- [ ] Agrupar legendas/narração por alinhamento
+- [ ] Encaixe fora de balão: posição livre perto do original (mapa de espaço calmo), contorno, caixa semitransparente opcional
+- [ ] Testes com páginas reais + `scripts/testar.sh`, release, docs, commit

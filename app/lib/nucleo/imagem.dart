@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'mascara.dart';
 import 'modelos.dart';
+import 'reconstruir.dart';
 
 /// Imagem RGB 8 bits, linhas contíguas (w*3 bytes por linha).
 class Img {
@@ -810,10 +811,40 @@ bool copiarTextura(Img img, int x0, int y0, Mascara mascara) {
   return false;
 }
 
+/// Buraco maior que isto (px) vai direto para o inpaint (tempo no celular).
+const maxPatchMatch = 120000;
+
+/// Refaz o fundo sob o texto apagado, pelo tipo de fundo em volta:
+/// retícula → ladrilha; borda suave (degradê, céu) → [difundir];
+/// desenho/textura → [patchMatch]; sem retalhos/enorme → inpaint (TELEA).
 void reconstruir(Img img, int x0, int y0, Mascara mascara, [FuncInpaint? inpaint]) {
   final cx = mascara.caixa();
   if (cx == null) return;
   if (copiarTextura(img, x0, y0, mascara)) return;
+  final n = mascara.soma;
+  if (n <= maxPatchMatch) {
+    final bw = cx.$3 - cx.$1, bh = cx.$4 - cx.$2;
+    final mg = math.min(160, math.max(24, math.max(bw, bh) ~/ 2 + 16));
+    final a0 = math.max(0, x0 + cx.$1 - mg), b0 = math.max(0, y0 + cx.$2 - mg);
+    final a1 = math.min(img.w, x0 + cx.$3 + mg), b1 = math.min(img.h, y0 + cx.$4 + mg);
+    final rec = img.recorte(a0, b0, a1, b1);
+    final m = Mascara(a1 - a0, b1 - b0);
+    for (var y = cx.$2; y < cx.$4; y++) {
+      for (var x = cx.$1; x < cx.$3; x++) {
+        if (mascara.d[y * mascara.w + x] != 0) m.d[(y0 + y - b0) * m.w + x0 + x - a0] = 1;
+      }
+    }
+    var ok = true;
+    if (variacaoDaBorda(rec, m) < limiarBordaSuave) {
+      difundir(rec, m);
+    } else {
+      ok = patchMatch(rec, m);
+    }
+    if (ok) {
+      img.colar(rec, a0, b0);
+      return;
+    }
+  }
   const mg = 12;
   final a0 = math.max(0, cx.$1 - mg), b0 = math.max(0, cx.$2 - mg);
   final a1 = math.min(mascara.w, cx.$3 + mg), b1 = math.min(mascara.h, cx.$4 + mg);

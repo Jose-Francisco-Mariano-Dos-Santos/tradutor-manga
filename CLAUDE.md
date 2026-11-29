@@ -59,7 +59,10 @@ tradutor-manga/
     │   │   ├── mascara.dart     Mascara(Uint8List): propagar (inundação O(N)), rotular, dilatar (L1), preencherBuracos
     │   │   ├── imagem.dart      Img RGB; distCor; analisarFundo; estrutura; inundar; detectarBalao;
     │   │   │                    furosEspalhados (retícula); agrupar; marcarTinta; tintaSobreArte;
-    │   │   │                    regiaoAberta; limparGrupo; reconstruir (copiarTextura → inpaint); virarArte
+    │   │   │                    regiaoAberta; limparGrupo; reconstruir (copiarTextura → difundir se a borda
+    │   │   │                    é suave → patchMatch → inpaint TELEA); virarArte
+    │   │   ├── reconstruir.dart difundir (borrão guiado, pirâmide), patchMatch (multiescala, votação),
+    │   │   │                    variacaoDaBorda, dilatarQuadrado
     │   │   ├── motor.dart       Config; faixasDeConteudo (OCR); analisar → Analise; finalizar → Desenho;
     │   │   │                    coresDoGrupo; tetos de fonte; compor (camadas RGBA)
     │   │   ├── diagramador.dart encaixar texto no balão: vaos, larguras, quebrar, tentar, colarCurtas, centrosCandidatos
@@ -115,6 +118,7 @@ tradutor-manga/
     │   ├── traducao_online_test.dart motores online (MockClient), cadeia/reserva, preferências, chave fora dos arquivos
     │   ├── logica_test.dart     SFX, limparOcr, máscaras, encaixar, estrutura
     │   ├── pipeline_test.dart   página sintética 800x3000 (= Python), compor, faixas do OCR
+    │   ├── reconstruir_test.dart degradê, aresta, textura, queda para o inpaint (fase 2)
     │   ├── processador_test.dart esteira inteira com peças falsas (falhas, cache, prioridade, apagar, refazer)
     │   ├── servicos_test.dart   idiomas→ML Kit, mensagens, cache de tradução, Tradutor
     │   ├── config_test.dart     tela de configurações (erro legível, inglês embutido)
@@ -126,7 +130,7 @@ tradutor-manga/
     ├── integration_test/app_test.dart  no aparelho: gera páginas coreanas, OCR+tradução reais, R8 ligado
     ├── test_driver/integration_test.dart  driver do flutter drive
     └── tool/                  diagnóstico (dart run / dart compile exe)
-        ├── bench.dart           benchmark AOT do motor (página sintética)
+        ├── bench.dart           benchmark AOT do motor (página sintética) + PatchMatch sobre desenho
         ├── perfil.dart          tempo por etapa da análise
         ├── grupos.dart          como as falas de uma página real são agrupadas
         └── corrigir.dart        o que a correção do OCR muda em frases reais
