@@ -27,6 +27,10 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["nomeApp"] = "Tradutor de Mangá"
+        // só celulares ARM (32/64) e o emulador x86_64: as bibliotecas do ML Kit
+        // vêm para todas as arquiteturas e incham o APK único
+        ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86_64") }
     }
 
     buildTypes {
@@ -39,6 +43,10 @@ android {
         // para o teste de integração (flutter drive --profile) pegar classe
         // removida pelo encolhimento, como aconteceu com o ML Kit.
         getByName("profile") {
+            // app de teste separado: os testes automáticos instalam e desinstalam
+            // este, sem tocar nos capítulos do app normal no mesmo celular
+            applicationIdSuffix = ".teste"
+            manifestPlaceholders["nomeApp"] = "Tradutor (teste)"
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }

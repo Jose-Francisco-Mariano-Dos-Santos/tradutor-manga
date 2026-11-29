@@ -1,6 +1,5 @@
 // Peças falsas para testar a esteira sem celular (sem ML Kit, OpenCV nem GPU).
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:tradutor_manga/nucleo/modelos.dart';
@@ -142,7 +141,7 @@ class AmbienteFalso implements Ambiente {
   Ocr criarOcr(String idioma) => ocr;
   @override
   Tradutor criarTradutor(String de, String para, cache) =>
-      Tradutor(de, para, cache, modelos: modelos, motor: (_, __) => motor);
+      Tradutor(de, para, cache, modelos: modelos, motor: (_, _) => motor);
   @override
   Future<List<Camada>> desenhar(List<Desenho> desenhos) async => [];
 

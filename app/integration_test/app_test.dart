@@ -1,54 +1,109 @@
-// Teste no aparelho/emulador: OCR e tradução reais (ML Kit), isolates com
-// OpenCV e texto desenhado na GPU. Páginas em /data/local/tmp/tm (adb push).
+// Teste no aparelho/emulador com tudo de verdade: OCR e tradução (ML Kit),
+// isolates com OpenCV, texto desenhado na GPU e o código passando pelo R8
+// (rode em --profile: é release com as ferramentas de teste).
+//
+// As páginas são geradas aqui mesmo (texto coreano desenhado com a fonte do
+// sistema): funciona em qualquer celular, sem copiar arquivos.
+// Roda no app de teste (…tradutor_manga.teste): não mexe no app normal.
 // ignore_for_file: avoid_print
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:tradutor_manga/dados/biblioteca.dart';
 import 'package:tradutor_manga/nucleo/motor.dart';
 import 'package:tradutor_manga/servicos/processador.dart';
+import 'package:tradutor_manga/servicos/tradutor.dart';
+
+const _falas = [
+  ['안녕하세요!', '오늘 날씨가 좋네요.'],
+  ['어디 가는 거야?', '같이 가자!'],
+  ['정말 고마워.', '다음에 또 보자.'],
+  ['이건 비밀이야.', '아무한테도 말하지 마.'],
+  ['배고파...', '밥 먹으러 가자.'],
+  ['조심해!', '뒤에 누가 있어!'],
+];
+
+/// Página 800x1200 de mangá: 2 quadros, balão com 2 falas e uma hachura.
+Future<List<int>> gerarPagina(int n) async {
+  final rec = ui.PictureRecorder();
+  final c = Canvas(rec);
+  c.drawRect(const Rect.fromLTWH(0, 0, 800, 1200), Paint()..color = const Color(0xFFFFFFFF));
+  final traco = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 4
+    ..color = const Color(0xFF000000);
+  for (var q = 0; q < 2; q++) {
+    final y0 = 40.0 + q * 580;
+    c.drawRect(Rect.fromLTWH(30, y0, 740, 540), traco);
+    for (var k = 0; k < 700; k += 14) {
+      c.drawLine(Offset(40.0 + k, y0 + 400), Offset(40.0 + k - 120, y0 + 530),
+          Paint()
+            ..color = const Color(0xFF969696)
+            ..strokeWidth = 2);
+    }
+    final bx = 80.0 + (q % 2) * 330, by = y0 + 50;
+    final balao = Rect.fromLTWH(bx, by, 340, 210);
+    c.drawOval(balao, Paint()..color = const Color(0xFFFFFFFF));
+    c.drawOval(balao, traco);
+    final f = _falas[(n * 2 + q) % _falas.length];
+    for (var j = 0; j < f.length; j++) {
+      final tp = TextPainter(
+        text: TextSpan(text: f[j], style: const TextStyle(fontSize: 30, color: Color(0xFF000000), fontWeight: FontWeight.bold)),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(c, Offset(bx + 170 - tp.width / 2, by + 60 + j * 46));
+    }
+  }
+  final img = await rec.endRecording().toImage(800, 1200);
+  final png = await img.toByteData(format: ui.ImageByteFormat.png);
+  return png!.buffer.asUint8List();
+}
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('capítulo em coreano: lê, traduz e desenha', (t) async {
+  testWidgets('capítulo em coreano: lê, traduz e desenha (ML Kit real, R8 ligado)', (t) async {
     await t.runAsync(() async {
       await processador.iniciar();
-      final dir = Directory('/data/local/tmp/tm');
-      final arqs = dir.listSync().whereType<File>().where((f) => f.path.endsWith('.jpg')).toList()
-        ..sort((a, b) => a.path.compareTo(b.path));
-      expect(arqs, isNotEmpty);
-      final cap = await processador.bib.importar(
-          'teste ${DateTime.now().millisecondsSinceEpoch}',
-          [for (final f in arqs) Entrada(f.uri.pathSegments.last, f.readAsBytes, f.path)],
-          const Config(origem: 'ko', destino: 'pt'));
+      // REGRESSÃO R8: o plugin de tradução precisa existir (antes: MissingPluginException)
+      expect(await GerenciadorMlKit().baixado('en'), isTrue);
+
+      final tmp = await getTemporaryDirectory();
+      final paginas = <Entrada>[];
+      for (var i = 0; i < 4; i++) {
+        final f = File('${tmp.path}/pag_$i.png')..writeAsBytesSync(await gerarPagina(i));
+        paginas.add(Entrada('${i + 1}.png', f.readAsBytes, f.path));
+      }
+      final cap = (await processador.bib.importar(
+          'teste ${DateTime.now().millisecondsSinceEpoch}', paginas, const Config(origem: 'ko', destino: 'pt')))!;
+
       // 1ª rodada inclui baixar os modelos de tradução; a 2ª mede a velocidade
       for (final rodada in ['1ª (com download dos idiomas)', '2ª (refazer, sem cache de OCR)']) {
         if (rodada.startsWith('2')) {
-          for (final k in cap!.chaves) {
+          for (final k in cap.chaves) {
             File('${cap.dir.path}/ocr/$k.json').deleteSync();
           }
           processador.tempos.clear();
           processador.refazer(cap, tudo: true);
         } else {
-          processador.enfileirar(cap!);
+          processador.enfileirar(cap);
         }
         final sw = Stopwatch()..start();
-        while (cap.ativo || cap.paginas.values.contains('pendente')) {
-          await Future<void>.delayed(const Duration(milliseconds: 100));
-          if (sw.elapsed.inMinutes > 8) fail('demorou demais');
-        }
+        await processador.ocioso().timeout(const Duration(minutes: 8));
         print('RODADA $rodada: ${cap.paginas.length} páginas em ${sw.elapsedMilliseconds} ms; '
-            'por página (latência) ${processador.tempos}; paralelo=${processador.paralelo}');
-        print('ESTADOS ${cap.paginas}');
+            'latência por página ${processador.tempos} ms; paralelo=${processador.paralelo}');
+        print('ESTADOS ${cap.paginas} AVISO ${processador.aviso}');
       }
-      for (final k in cap!.chaves) {
-        final ocr = cap.ocrSalvo(k)!;
-        print('OCR $k: ${ocr.map((l) => l.texto).join(' | ')}');
+      for (final k in cap.chaves) {
+        print('OCR $k: ${cap.ocrSalvo(k)!.map((l) => l.texto).join(' | ')}');
       }
-      // cópia da saída onde o adb consegue ler (pasta externa do app)
+      expect(cap.paginas.values.toSet(), {'ok'});
+      expect(processador.aviso, isNull);
+      // cópia da saída onde o adb consegue ler (pasta externa do app de teste)
       final ext = await getExternalStorageDirectory();
       if (ext != null) {
         for (final f in cap.dir.listSync().whereType<File>().where((f) => f.path.endsWith('.jpg'))) {
@@ -56,7 +111,6 @@ void main() {
         }
         print('SAIDA ${ext.path}');
       }
-      expect(cap.paginas.values.where((v) => v == 'ok').length, cap.paginas.length);
     });
   });
 }

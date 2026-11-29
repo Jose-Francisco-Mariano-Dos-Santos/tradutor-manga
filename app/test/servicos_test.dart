@@ -120,7 +120,7 @@ void main() {
     late ModelosFalsos modelos;
     late MotorFalso motor;
     Tradutor novo([String de = 'ko', String para = 'pt']) =>
-        Tradutor(de, para, cache, modelos: modelos, motor: (_, __) => motor);
+        Tradutor(de, para, cache, modelos: modelos, motor: (_, _) => motor);
     setUp(() {
       dir = Directory.systemTemp.createTempSync('trad_');
       cache = CacheTraducao(File('${dir.path}/c.jsonl'));
