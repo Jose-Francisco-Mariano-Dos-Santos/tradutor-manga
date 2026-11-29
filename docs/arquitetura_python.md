@@ -1,7 +1,7 @@
 # Arquitetura — tradutor_manga.py (v3.6)
 
-> Próximo passo do projeto: app Flutter em `app/`. Ver `implementation_plan.md`.
-> Histórico: `implementation_plan_v3.5_concluido.md` e `task_v3.5_concluido.md` (revisão do script, concluída).
+> Próximo passo do projeto: app Flutter em `app/`. Ver `docs/plano_app.md`.
+> Histórico: `docs/historico/` e `CHANGELOG.md`. Testes: `python/tests/`.
 
 Arquivo único. Pipeline por página (`Motor._processar`):
 
@@ -34,7 +34,7 @@ Ao mexer: performance importa (roda em celular). Evitar laços Python por pixel;
 
 ## v3.6 — velocidade e defeitos (revisão de 2026-11-28)
 
-Medido no PC (Ryzen 7 7735HS), OCR/tradução simulados, ver `tradutor_manga_v3.5_backup.py` p/ comparar:
+Medido no PC (Ryzen 7 7735HS), OCR/tradução simulados, versão anterior no histórico do git:
 
 | Caso | v3.5 | v3.6 só numpy | v3.6 + SciPy | v3.6 + OpenCV |
 |---|---|---|---|---|

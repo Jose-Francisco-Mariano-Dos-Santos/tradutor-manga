@@ -1,11 +1,11 @@
 # Plano de implementação — App "Tradutor de Mangá" em Flutter
 
-> **Para a nova sessão:** leia este arquivo e o `system_architecture.md` antes de tudo.
-> A referência de comportamento é o `tradutor_manga.py` (v3.5, já revisado e testado).
+> **Para a nova sessão:** leia este arquivo, o `README.md` e o `docs/arquitetura_python.md`.
+> A referência de comportamento é o `python/tradutor_manga.py` (v3.6, revisado e testado).
 > A tarefa é **portar** essa lógica, não reinventar: os limiares e heurísticas do Python
 > já foram ajustados, então copie os números e só mude se um teste mostrar que precisa.
 
-## Situação em 2026-11-28 (app criado em `app/`)
+## Situação em 2026-11-28 (app 1.1.0 em `app/`; histórico em `CHANGELOG.md`)
 
 Feito e testado (17 testes de unidade + teste de integração no emulador Android com ML Kit real):
 - **Fases 0–4 em versão inicial:** OCR e tradução no aparelho, motor de imagem portado do Python v3.6, desenho na GPU, leitor, importar imagens/.zip/.cbz, exportar .cbz, refazer falhas, configurações (modelos de idioma).
@@ -24,9 +24,8 @@ Falta:
 - Testar num celular físico barato e ajustar `Processador.paralelo` e `larguraOcr` com o perfil real (Fase 5).
 - Fases 6–7 (loja, PC, iPhone).
 
-Comandos: `cd app && flutter analyze && flutter test`; benchmark AOT: `dart compile exe tool/bench.dart -o /tmp/b && /tmp/b`;
-emulador: `adb push integration_test/paginas/*.jpg /data/local/tmp/tm/` e
-`flutter drive --profile --driver=test_driver/integration_test.dart --target=integration_test/app_test.dart`.
+Comandos: `scripts/testar.sh` (tudo), `scripts/testar.sh aparelho` (+ integração no celular), `scripts/release.sh` (APKs em `dist/`).
+Medido no moto g75 5G (1.1.0): 4 páginas em 0,94 s com OCR e tradução reais.
 
 ---
 
@@ -205,6 +204,6 @@ flutter build apk --release --split-per-abi
 
 ## 5. Para iniciar a nova sessão
 Abra o terminal nesta pasta, rode `claude` e diga:
-> "Leia implementation_plan.md e system_architecture.md. Confira os pré-requisitos com `flutter doctor` e comece pela Fase 0."
+> "Leia docs/plano_app.md, README.md e docs/arquitetura_python.md e continue pelo que falta."
 
 O `--org` do pacote (ex.: `com.seunome`) é decidido com o usuário na Fase 0. Não use dados pessoais sem perguntar.
