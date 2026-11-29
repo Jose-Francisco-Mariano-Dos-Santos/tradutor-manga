@@ -4,36 +4,120 @@ Traduz páginas de mangá/manhwa/manhua: OCR → apaga o texto original → trad
 Dois produtos no mesmo repositório: **app Android** (`app/`, Flutter) e **script** (`python/tradutor_manga.py`, PC/Termux/iOS, com site Flask).
 Idioma do projeto (código, commits, docs, conversa): **português**.
 
-## Onde está cada coisa
+## Como buscar informação (obrigatório)
 
-| Preciso de… | Arquivo |
-|---|---|
-| Plano em andamento (fases 1–7, decisões) | `implementation_plan.md` |
-| Histórico e o que mudou por versão | `CHANGELOG.md`, `git log` |
-| Instalar, compartilhar, compilar | `README.md` |
-| Plano original do app / arquitetura do script | `docs/plano_app.md`, `docs/arquitetura_python.md` |
+1. **Primeiro esta árvore.** Ela diz em qual arquivo está cada coisa; abra direto o arquivo
+   indicado (e só o trecho necessário) em vez de varrer pasta por pasta.
+2. **Depois busca dirigida**: Grep/Glob só dentro da pasta que a árvore apontou, pelo nome da
+   função/classe citada aqui.
+3. **Busca ampla** (o repositório todo) só se a árvore não responder — e então **atualize a
+   árvore** com o que encontrou.
+4. **Manter a árvore em dia:** arquivo criado, movido ou apagado → atualizar esta seção no mesmo
+   commit. `scripts/conferir_arvore.sh` (roda no `scripts/testar.sh` e no CI) falha se algum
+   arquivo versionado não estiver citado aqui.
 
-### App (`app/lib/`)
-- `nucleo/` — **Dart puro** (sem Flutter; roda no isolate e nos testes do host)
-  - `motor.dart` — uma página: `analisar` → (tradução fora) → `finalizar` → `compor`; faixas para o OCR
-  - `imagem.dart` — fundo, `detectarBalao`, `agrupar`, tinta das letras, `limparGrupo`, reconstrução (copiarTextura/inpaint)
-  - `mascara.dart` — máscaras `Uint8List`: inundação O(N), rótulos, dilatação L1
-  - `diagramador.dart` — quebra de linha e tamanho da fonte (`encaixar`)
-  - `fonte.dart` — medidas lidas do `.ttf` (sem `TextPainter`)
-  - `texto.dart` — idiomas, limpeza do OCR, onomatopeias, `textoParaTraducao`
-  - `dicionario.dart` — correção de OCR em inglês (lista em `assets/dicionario/`)
-  - `sfx_tabelas.dart` — GERADO do Python (`_SFX_*`); não editar à mão
-- `servicos/`
-  - `processador.dart` — esteira (N trilhas em paralelo, prioridade da página na tela); `Ambiente`/`Trilha`/`Ocr` são injetáveis (testes usam `test/fakes.dart`)
-  - `trabalhador.dart` — isolate de trabalho (OpenCV: decodificar/codificar/inpaint; tiles JPEG ≤ 4000 px)
-  - `ocr.dart` (ML Kit), `tradutor.dart` (ML Kit + cache `.jsonl` versionado + interfaces `MotorTraducao`/`GerenciadorModelos`)
-  - `render.dart` — texto desenhado na GPU em camadas pequenas
-  - `arquivos.dart` — seletor de arquivos (Android: canal nativo `tradutor/arquivos` em `MainActivity.kt`)
-- `dados/biblioteca.dart` — capítulos em pastas (`orig/`, `ocr/`, `k_N.jpg`, `estado.json`), importar `.zip/.cbz`, ordem de capítulos e de páginas, exportar `.cbz`
-- `ui/` — `inicio.dart`, `leitor.dart`, `config.dart`
+## Árvore do projeto
 
-### Script (`python/`)
-`tradutor_manga.py` (arquivo único, v3.6) — referência de comportamento do motor; testes em `python/tests/`.
+```
+tradutor-manga/
+├── CLAUDE.md                  este mapa (ler primeiro)
+├── implementation_plan.md     plano em andamento: fases 1–7, decisões, fontes
+├── README.md                  instalar, compartilhar APK, desenvolver, assinatura
+├── CHANGELOG.md               o que mudou em cada versão (app e script)
+├── .gitignore                 build/, .dart_tool/, dist/, *.apk, chaves (*.jks, key.properties)
+├── .github/workflows/ci.yml   CI: testes Python (com/sem C), flutter analyze/test, APK + conferência R8
+├── dist/                      (fora do git) APKs gerados por scripts/release.sh
+├── docs/
+│   ├── plano_app.md           plano original do app Flutter + situação das fases antigas
+│   ├── arquitetura_python.md  pipeline do script e otimizações da v3.6 (tabela de tempos)
+│   └── historico/             plano_v3.5.md, checklist_v3.5.md (revisão do script v3.5)
+├── scripts/
+│   ├── testar.sh              tudo: Python + analyze + test (+ "aparelho" = integração)
+│   ├── release.sh             APKs 64/32 bits e universal em dist/ + conferir_apk.sh
+│   ├── conferir_apk.sh        falha se o R8 removeu classes do ML Kit do APK
+│   └── conferir_arvore.sh     falha se um arquivo versionado não estiver nesta árvore
+├── python/
+│   ├── tradutor_manga.py      script único v3.6 (referência do motor): OCR (EasyOCR/OCR.space),
+│   │                          tradutores web, motor da página, CLI `traduzir`, site Flask `web`,
+│   │                          ordem de capítulos (ORDENS) e de páginas (ORDENS_PAGINAS)
+│   └── tests/
+│       ├── test_tradutor.py   onomatopeias, limpeza do OCR, máscaras, página sintética, .cbz
+│       ├── test_ordem.py      ordem dos capítulos (biblioteca e site)
+│       └── test_paginas.py    ordem das páginas (nomes UUID + hora do download reais)
+└── app/                       app Flutter (Android; Linux só para desenvolvimento)
+    ├── pubspec.yaml           dependências e versão (`version:` = nome+versionCode); pubspec.lock = versões travadas
+    ├── analysis_options.yaml  regras do analisador
+    ├── README.md, .metadata, .gitignore   gerados pelo flutter create
+    ├── assets/
+    │   ├── fontes/            ComicNeue-Bold.ttf (texto desenhado) + OFL.txt (licença)
+    │   └── dicionario/        ingles.txt.gz (370 mil palavras, correção do OCR) + LICENCA-ingles.txt
+    ├── lib/
+    │   ├── main.dart          inicia o Processador e o MaterialApp (tema escuro)
+    │   ├── nucleo/            DART PURO (sem Flutter): roda no isolate e nos testes do host
+    │   │   ├── modelos.dart     Linha (caixa do OCR, corpo/altura), Regiao, Grupo, Plano, mediana
+    │   │   ├── mascara.dart     Mascara(Uint8List): propagar (inundação O(N)), rotular, dilatar (L1), preencherBuracos
+    │   │   ├── imagem.dart      Img RGB; distCor; analisarFundo; estrutura; inundar; detectarBalao;
+    │   │   │                    furosEspalhados (retícula); agrupar; marcarTinta; tintaSobreArte;
+    │   │   │                    regiaoAberta; limparGrupo; reconstruir (copiarTextura → inpaint); virarArte
+    │   │   ├── motor.dart       Config; faixasDeConteudo (OCR); analisar → Analise; finalizar → Desenho;
+    │   │   │                    coresDoGrupo; tetos de fonte; compor (camadas RGBA)
+    │   │   ├── diagramador.dart encaixar texto no balão: vaos, larguras, quebrar, tentar, colarCurtas, centrosCandidatos
+    │   │   ├── fonte.dart       Medidor: larguras/altura lidas do .ttf (cmap/hmtx/OS2), limpar caracteres
+    │   │   ├── texto.dart       idiomas/destinos; filtrarRuido; limparOcr; montarOriginal; traduzirSfx;
+    │   │   │                    pareceFrase; ordemDeLeitura; arrumarTraducao; textoParaTraducao/restaurarTraducao
+    │   │   ├── dicionario.dart  Dicionario (busca binária em bytes); corrigirOcrIngles (confusões do OCR)
+    │   │   └── sfx_tabelas.dart GERADO do Python (_SFX_*, riso): não editar à mão
+    │   ├── servicos/          tudo que depende do aparelho
+    │   │   ├── processador.dart esteira: Ambiente/Trilha/Ocr (injetáveis), fila, prioridade da página na tela,
+    │   │   │                    falhas por etapa, avisos, refazer, apagar, ordem, reordenarPaginas
+    │   │   ├── trabalhador.dart isolate de trabalho (OpenCV): abrir/analisar/finalizar/compor; decodificar;
+    │   │   │                    gravarTiles (JPEG ≤ 4000 px); inpaint TELEA; dicionário por idioma
+    │   │   ├── ocr.dart         LeitorOcr (ML Kit por escrita), scriptDo, removerDuplicadas
+    │   │   ├── tradutor.dart    Tradutor (cache .jsonl versionado: versaoCache), linguaDo, mensagemDeErro,
+    │   │   │                    MotorTraducao/GerenciadorModelos (ML Kit), CacheTraducao
+    │   │   ├── render.dart      desenha o texto na GPU (PictureRecorder) em camadas pequenas
+    │   │   └── arquivos.dart    escolherArquivos (Android: canal nativo com hora do download), limparCopias
+    │   ├── dados/
+    │   │   └── biblioteca.dart  Capitulo (estado.json, orig/, ocr/, k_N.jpg); importar (.zip/.cbz/imagens);
+    │   │                        dimensoes (cabeçalho); ordens/ordenarCapitulos; ordensPaginas/ordenarPaginas;
+    │   │                        reordenarPaginas; exportarCbz; ordemNatural
+    │   └── ui/
+    │       ├── inicio.dart      lista de capítulos, menu de ordem, "Novo capítulo" (idiomas, estilo, SFX, ordem das páginas)
+    │       ├── leitor.dart      páginas em tiles, faixa de falha, menu (refazer, ordem das páginas, .cbz, apagar)
+    │       └── config.dart      idiomas baixados (ML Kit), limpar cache, desempenho
+    ├── android/
+    │   ├── app/build.gradle.kts  minSdk 24, ML Kit (coreano/japonês/chinês), R8, profile = app de teste
+    │   │                         (…tradutor_manga.teste), arquiteturas pelo --target-platform
+    │   ├── app/proguard-rules.pro keep do ML Kit (sem isso a tradução quebra no release)
+    │   ├── app/src/main/AndroidManifest.xml  nome do app (placeholder nomeApp)
+    │   ├── app/src/main/kotlin/.../MainActivity.kt  seletor de arquivos nativo (nome, hora do download, seleção)
+    │   ├── app/src/debug|profile/AndroidManifest.xml  gerados (permissão de internet em debug/profile)
+    │   ├── build.gradle.kts      compileSdk dos plugins = 36; módulos do OpenCV via opencv_modulos.sh
+    │   ├── opencv_modulos.sh     só core/imgproc/imgcodecs/photo (OpenCV 22 → 12 MB)
+    │   ├── gradle.properties     force-version-code-ignoring-abi
+    │   └── settings.gradle.kts, gradle/wrapper/gradle-wrapper.properties   gerados
+    ├── test/                  testes de unidade/widget (host, sem celular)
+    │   ├── fakes.dart           AmbienteFalso, TrilhaFalsa, OcrFalso, ModelosFalsos, MotorFalso, png()
+    │   ├── logica_test.dart     SFX, limparOcr, máscaras, encaixar, estrutura
+    │   ├── pipeline_test.dart   página sintética 800x3000 (= Python), compor, faixas do OCR
+    │   ├── processador_test.dart esteira inteira com peças falsas (falhas, cache, prioridade, apagar, refazer)
+    │   ├── servicos_test.dart   idiomas→ML Kit, mensagens, cache de tradução, Tradutor
+    │   ├── config_test.dart     tela de configurações (erro legível, inglês embutido)
+    │   ├── biblioteca_test.dart dimensões, importar, estado, exportar .cbz, ordem dos capítulos
+    │   ├── paginas_test.dart    ordem das páginas (fixture real: nomes UUID + hora do download)
+    │   ├── traducao_texto_test.dart pontuação de scanlation, dicionário, correção do OCR (casos reais)
+    │   ├── opencv_test.dart     tiles e inpaint (só com DARTCV_LIB_PATH)
+    │   └── fixtures/            pagina.ppm.gz + linhas.json (página sintética)
+    ├── integration_test/app_test.dart  no aparelho: gera páginas coreanas, OCR+tradução reais, R8 ligado
+    ├── test_driver/integration_test.dart  driver do flutter drive
+    └── tool/                  diagnóstico (dart run / dart compile exe)
+        ├── bench.dart           benchmark AOT do motor (página sintética)
+        ├── perfil.dart          tempo por etapa da análise
+        ├── grupos.dart          como as falas de uma página real são agrupadas
+        └── corrigir.dart        o que a correção do OCR muda em frases reais
+```
+Dados no aparelho (não versionados): `app_flutter/biblioteca/<capítulo>/{estado.json, orig/k.img, ocr/k.json, k_N.jpg}`,
+`ultima_config.json`, `preferencias.json`, `cache_traducao.jsonl`.
 
 ## Comandos
 
@@ -67,7 +151,7 @@ Diagnóstico com páginas reais: `app/tool/grupos.dart` (como as falas são agru
 2. Mudança grande: atualizar o plano e esperar aprovação do usuário.
 3. Implementar com testes → `scripts/testar.sh` → commit (mensagem em português, `tipo(área): resumo` + porquê).
 4. Release: subir `version:` em `app/pubspec.yaml`, `CHANGELOG.md`, `scripts/release.sh`, `git tag vX.Y.Z`.
-5. Ao fechar uma fase: marcar no `implementation_plan.md` e registrar padrões novos aqui.
+5. Ao fechar uma fase: marcar no `implementation_plan.md`, atualizar a árvore e registrar padrões novos aqui.
 
 ## Estado do plano
 

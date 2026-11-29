@@ -8,6 +8,9 @@
 set -euo pipefail
 raiz="$(cd "$(dirname "$0")/.." && pwd)"
 
+echo "==> árvore do CLAUDE.md"
+"$raiz/scripts/conferir_arvore.sh"
+
 echo "==> Python"
 (cd "$raiz/python" && python3 -m unittest discover -s tests -v)
 
