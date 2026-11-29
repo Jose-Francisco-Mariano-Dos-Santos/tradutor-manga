@@ -1,5 +1,20 @@
 # Histórico de versões
 
+## App 1.6.0 (versionCode 2600) — 2026-11-29
+
+### Novo (fase 4: mais formatos)
+- Importa **.pdf**, **.epub**, **.tar**/**.cbt** e **.tar.gz**/**.tgz**/**.tar.bz2**/**.tar.xz**,
+  além de imagens, .zip e .cbz. Os compactados são lidos em fluxo (um arquivo
+  de centenas de MB não fica inteiro na memória).
+- PDF: uma imagem por página, na ordem das páginas — JPEG como está, ou PNG
+  montado a partir de imagens comprimidas (cinza, colorida, com paleta, CMYK e
+  fax preto e branco de escaneamento). Conferido com PDFs gerados por Pillow,
+  mutool e Ghostscript: as páginas saem idênticas, pixel a pixel. PDF só de
+  texto, ou maior que 200 MB, dá uma mensagem clara.
+- **.rar/.cbr** e **.7z/.cb7**: mensagem pedindo para converter para .zip/.cbz
+  (não há leitor livre confiável no Flutter). Junto com outros arquivos, o
+  capítulo é criado e um alerta diz o que ficou de fora.
+
 ## App 1.5.0 (versionCode 2500) — 2026-11-29
 
 ### Novo (fase 3: biblioteca)

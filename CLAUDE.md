@@ -96,11 +96,16 @@ tradutor-manga/
     │   │   ├── render.dart      desenha o texto na GPU (PictureRecorder) em camadas pequenas
     │   │   └── arquivos.dart    escolherArquivos (Android: canal nativo com hora do download), limparCopias
     │   ├── dados/
+    │   │   ├── pdf.dart         imagensDoPdf (Dart puro, sem PDFium): árvore de páginas, streams de objetos, maior
+    │   │   │                    imagem por página; JPEG direto ou PNG (Flate/hex/A85, preditor PNG, cinza 1–8 bits,
+    │   │   │                    RGB, paleta, CMYK, fax CCITT); montarPng
+    │   │   ├── ccitt.dart       decodificarCcitt: fax Grupo 4 e Grupo 3 1D (PDF escaneado em P&B)
     │   │   ├── indice.dart      Indice (biblioteca.json): Pasta (nome, cor, capa, pai), favoritos, lixeira (30 dias),
     │   │   │                    mover (bloqueia pasta dentro de si), caminho, descendentes, sincronizar (migração)
     │   │   ├── preferencias.dart Preferencias (cadeia de motores + extras em tradutores.json; ordemPara/motores),
     │   │   │                    Cofre/CofreSeguro (chaves só no flutter_secure_storage)
-    │   │   └── biblioteca.dart  Capitulo (estado.json com alerta, orig/, ocr/, k_N.jpg); importar (.zip/.cbz/imagens);
+    │   │   └── biblioteca.dart  Capitulo (estado.json com alerta, orig/, ocr/, k_N.jpg); importar (imagens, .zip/.cbz/
+    │   │                        .epub, .pdf, .tar/.cbt e .tar.gz/.bz2/.xz em fluxo; .rar/.7z = FormatoNaoSuportado);
     │   │                        índice, visiveis, ordenados(pasta:), capaDaPasta/definirCapa, exportarZipPasta, apagarDeVez;
     │   │                        dimensoes (cabeçalho); ordens/ordenarCapitulos; ordensPaginas/ordenarPaginas;
     │   │                        reordenarPaginas; exportarCbz; ordemNatural
@@ -136,6 +141,7 @@ tradutor-manga/
     │   ├── servicos_test.dart   idiomas→ML Kit, mensagens, cache de tradução, Tradutor
     │   ├── config_test.dart     tela de configurações (erro legível, inglês embutido)
     │   ├── biblioteca_test.dart dimensões, importar, estado, exportar .cbz, ordem dos capítulos
+    │   ├── formatos_test.dart   um arquivo de cada formato (PDF à mão: JPEG, Flate, paleta, objstm, CCITT real), sem suporte
     │   ├── indice_test.dart     pastas, mover, lixeira (30 dias), migração, .zip da pasta, capa
     │   ├── biblioteca_ui_test.dart segurar → selecionar → apagar/mover/favoritar, pastas, busca, lixeira
     │   ├── paginas_test.dart    ordem das páginas (fixture real: nomes UUID + hora do download)
@@ -173,7 +179,7 @@ Diagnóstico com páginas reais: `app/tool/grupos.dart` (como as falas são agru
 - **Teste no aparelho só pelo app de teste** `…tradutor_manga.teste` (build profile). Nunca instalar/desinstalar o pacote normal em teste: apaga os capítulos do usuário.
 - **Celular do usuário** (moto g75, USB) **só com aviso**: ele usa o aparelho. Peça antes de conectar/usar. Diagnóstico com dados reais: instalar o build *debug* por cima (mesma chave), ler com `adb shell run-as com.tradutormanga.tradutor_manga`, depois reinstalar o release.
 - **PC tem 6 GB de RAM**: emulador + Gradle juntos derrubam o emulador. Compilar primeiro, ligar o emulador depois.
-- **versionCode** sobe a cada release e é igual em todos os APKs (`force-version-code-ignoring-abi`); atual em `app/pubspec.yaml` (1.5.0+2500). A 1.0.0 distribuída usava 2001.
+- **versionCode** sobe a cada release e é igual em todos os APKs (`force-version-code-ignoring-abi`); atual em `app/pubspec.yaml` (1.6.0+2600). A 1.0.0 distribuída usava 2001.
 - APK assinado com a **chave de debug deste PC** (atualizações só instalam por cima se compiladas aqui).
 - `nucleo/` não pode importar Flutter (`dart:ui`), senão sai do isolate e dos testes do host.
 - Experimento com páginas reais do usuário: arquivos só no scratchpad/fora do git (nada de mangá real em fixtures).
@@ -196,4 +202,4 @@ Diagnóstico com páginas reais: `app/tool/grupos.dart` (como as falas são agru
 ## Estado do plano
 
 Fases (ver `implementation_plan.md`): 1 tradutores online (DeepL, Groq, Microsoft, Gemini, LibreTranslate + offline) · 2 texto fora de balão + reconstrução (PatchMatch, borrão guiado) · 3 pastas/favoritos/lixeira/seleção · 4 PDF/tar/tar.gz · 5 perfil e estatísticas · 6 senha · 7 compartilhar por pacote e link na Wi-Fi (7b: Magic Wormhole).
-Fases 1–3 feitas (app 1.4.0–1.5.0). **Próxima: fase 4 (mais formatos de entrada).**
+Fases 1–4 feitas (app 1.4.0–1.6.0). **Próxima: fase 5 (perfil e estatísticas).**

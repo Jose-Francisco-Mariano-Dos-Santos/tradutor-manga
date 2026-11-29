@@ -49,7 +49,12 @@ class MainActivity : FlutterActivity() {
             putExtra(
                 Intent.EXTRA_MIME_TYPES,
                 arrayOf("image/*", "application/zip", "application/x-cbz", "application/vnd.comicbook+zip",
-                    "application/octet-stream")
+                    "application/pdf", "application/epub+zip", "application/x-tar", "application/x-cbt",
+                    "application/gzip", "application/x-gzip", "application/x-compressed-tar", "application/x-bzip2",
+                    "application/x-bzip-compressed-tar", "application/x-xz", "application/x-xz-compressed-tar",
+                    // .rar/.7z: só para mostrar a mensagem de "não suportado"
+                    "application/vnd.rar", "application/x-rar-compressed", "application/vnd.comicbook-rar",
+                    "application/x-7z-compressed", "application/octet-stream")
             )
             putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
         }

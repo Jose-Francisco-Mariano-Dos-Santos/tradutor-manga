@@ -85,7 +85,14 @@ Plano original:
 - Compactar/compartilhar: capítulo ou pasta inteira → `.cbz` (um capítulo) ou `.zip` (pasta com subpastas) pelo menu de compartilhar.
 - Testes de unidade do índice (aninhamento, mover para dentro de si mesma bloqueado, lixeira, migração) e de widget (segurar → selecionar → apagar).
 
-## Fase 4 — Mais formatos de entrada
+## Fase 4 — Mais formatos de entrada — ✅ FEITA (app 1.6.0, 2026-11-29)
+
+Como ficou: `lib/dados/pdf.dart` + `lib/dados/ccitt.dart` e a importação em `biblioteca.dart`.
+**Desvio do plano:** PDF sem `pdfrx`/PDFium — mangá em PDF é uma imagem por página, então as imagens
+são extraídas em Dart puro (sem +5 MB por arquitetura no APK, testável no PC sem baixar PDFium).
+Não lê: PDF de texto/vetor, JPEG 2000, JBIG2, LZW, fax G3 2D (mensagem clara). Limite de 200 MB.
+
+Plano original:
 
 - `.pdf` (página → imagem pelo PDFium, pacote `pdfrx`), `.zip/.cbz`, `.tar`, `.tar.gz/.tgz`, `.tar.bz2`, `.tar.xz`, `.epub` (imagens), `.cbt`. `.rar/.cbr` e `.7z/.cb7` **não** (sem biblioteca livre confiável no Flutter) — mensagem clara.
 - `[MODIFY] lib/dados/biblioteca.dart` (`importar`) + `[MODIFY] MainActivity.kt` (tipos aceitos no seletor).

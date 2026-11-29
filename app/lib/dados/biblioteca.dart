@@ -7,8 +7,9 @@ import 'dart:typed_data';
 import 'package:archive/archive_io.dart';
 
 import '../nucleo/modelos.dart';
-import 'indice.dart';
 import '../nucleo/motor.dart';
+import 'indice.dart';
+import 'pdf.dart';
 
 const extensoesImagem = {'.png', '.jpg', '.jpeg', '.jfif', '.webp', '.bmp', '.gif'};
 const estadosProntos = {'ok', 'sem_texto'};
@@ -32,6 +33,40 @@ String _ext(String nome) {
   final i = nome.lastIndexOf('.');
   return i < 0 ? '' : nome.substring(i).toLowerCase();
 }
+
+/// Compactados que viram capítulo (fora as imagens soltas).
+const extensoesArquivo = {
+  '.zip', '.cbz', '.epub', '.pdf', '.tar', '.cbt', //
+  '.tar.gz', '.tgz', '.tar.bz2', '.tbz2', '.tbz', '.tar.xz', '.txz',
+};
+
+/// Maior PDF aceito (bytes).
+const maxPdf = 200 * 1000 * 1000;
+
+/// Sem biblioteca livre confiável no Flutter: mensagem clara em vez de "nada importado".
+const extensoesSemSuporte = {'.rar', '.cbr', '.7z', '.cb7'};
+
+/// Extensão com as duplas (".tar.gz").
+String extensaoArquivo(String nome) {
+  final n = nome.toLowerCase();
+  for (final d in const ['.tar.gz', '.tar.bz2', '.tar.xz']) {
+    if (n.endsWith(d)) return d;
+  }
+  return _ext(n);
+}
+
+class FormatoNaoSuportado implements Exception {
+  final String mensagem;
+  const FormatoNaoSuportado(this.mensagem);
+  @override
+  String toString() => mensagem;
+}
+
+String _motivoSemSuporte(String nome, String ext) => extensoesSemSuporte.contains(ext)
+    ? '$nome: $ext não é suportado (converta para .zip ou .cbz)'
+    : ext == '.pdf'
+        ? '$nome: o PDF não tem páginas em imagem (PDF só de texto não dá para traduzir)'
+        : '$nome: sem imagens';
 
 /// Largura x altura lidas só do cabeçalho (JPEG, PNG, WebP, GIF, BMP).
 (int, int)? dimensoes(Uint8List b) {
@@ -417,7 +452,9 @@ class Biblioteca {
   }
 
   /// Cria o capítulo copiando as páginas (imagens soltas em ordem natural,
-  /// depois o conteúdo de .zip/.cbz na ordem do arquivo).
+  /// depois o conteúdo de .zip/.cbz/.epub/.tar(.gz/.bz2/.xz)/.pdf na ordem
+  /// do arquivo). Nada aproveitável e algum formato sem suporte (.rar, .7z,
+  /// PDF só de texto): [FormatoNaoSuportado] com o motivo.
   /// [ordemPaginas]: critério para imagens soltas ([ordensPaginas]).
   Future<Capitulo?> importar(String nome, List<Entrada> entradas, Config cfg, {String ordemPaginas = 'auto'}) async {
     File('${raiz.path}/ultima_config.json').writeAsStringSync(jsonEncode(cfg.toJson()));
@@ -425,37 +462,94 @@ class Biblioteca {
     // centenas de MB nunca fica inteiro na memória)
     final soltas = <(InfoArquivo, Future<Uint8List?> Function())>[];
     final deZip = <(InfoArquivo, Future<Uint8List?> Function())>[];
-    final abertos = <InputFileStream>[];
-    for (final (i, e) in entradas.indexed) {
-      final ext = _ext(e.nome);
-      if (ext == '.zip' || ext == '.cbz') {
-        Archive arq;
-        if (e.caminho != null) {
-          final fluxo = InputFileStream(e.caminho!);
-          abertos.add(fluxo);
-          arq = ZipDecoder().decodeStream(fluxo);
-        } else {
-          arq = ZipDecoder().decodeBytes(await e.ler());
-        }
-        final itens = arq.files
-            .where((f) => f.isFile && extensoesImagem.contains(_ext(f.name)) && !f.name.contains('__MACOSX') &&
-                !f.name.split('/').last.startsWith('.'))
-            .toList();
-        // dentro do .cbz: pelo nome se ele tem ordem; senão, a ordem do próprio arquivo
-        if (nomesTemOrdem([for (final f in itens) f.name])) {
-          itens.sort((a, b) => compararNatural(a.name, b.name));
-        }
-        for (final (j, f) in itens.indexed) {
-          deZip.add((InfoArquivo(f.name, f.lastModDateTime.millisecondsSinceEpoch, i * 100000 + j), () async => f.readBytes()));
-        }
-      } else if (extensoesImagem.contains(ext)) {
-        soltas.add((InfoArquivo(e.nome, e.data, i), () async => await e.ler()));
+    final abertos = <InputStream>[];
+    final temporarios = <File>[];
+    final ignorados = <String>[];
+    void doArquivo(Archive arq, int i) {
+      final itens = arq.files
+          .where((f) => f.isFile && extensoesImagem.contains(_ext(f.name)) && !f.name.contains('__MACOSX') &&
+              !f.name.split('/').last.startsWith('.'))
+          .toList();
+      // dentro do arquivo: pelo nome se ele tem ordem; senão, a ordem do próprio arquivo
+      if (nomesTemOrdem([for (final f in itens) f.name])) {
+        itens.sort((a, b) => compararNatural(a.name, b.name));
       }
+      for (final (j, f) in itens.indexed) {
+        deZip.add((InfoArquivo(f.name, f.lastModDateTime.millisecondsSinceEpoch, i * 100000 + j), () async => f.readBytes()));
+      }
+    }
+
+    InputStream abrir(String caminho) {
+      final f = InputFileStream(caminho);
+      abertos.add(f);
+      return f;
+    }
+
+    for (final (i, e) in entradas.indexed) {
+      final ext = extensaoArquivo(e.nome);
+      if (extensoesImagem.contains(ext)) {
+        soltas.add((InfoArquivo(e.nome, e.data, i), () async => await e.ler()));
+        continue;
+      }
+      if (!extensoesArquivo.contains(ext)) {
+        ignorados.add(_motivoSemSuporte(e.nome, ext));
+        continue;
+      }
+      final antes = deZip.length;
+      try {
+        if (ext == '.zip' || ext == '.cbz' || ext == '.epub') {
+          doArquivo(e.caminho != null ? ZipDecoder().decodeStream(abrir(e.caminho!)) : ZipDecoder().decodeBytes(await e.ler()), i);
+        } else if (ext == '.tar' || ext == '.cbt') {
+          doArquivo(e.caminho != null ? TarDecoder().decodeStream(abrir(e.caminho!)) : TarDecoder().decodeBytes(await e.ler()), i);
+        } else if (ext == '.pdf') {
+          // lido inteiro (pico ≈ 3x o arquivo): acima disto o celular fica sem memória
+          if (e.caminho != null && File(e.caminho!).lengthSync() > maxPdf) {
+            ignorados.add('${e.nome}: PDF grande demais (mais de ${maxPdf ~/ 1000000} MB); divida em partes');
+            continue;
+          }
+          final imgs = imagensDoPdf(e.caminho != null ? File(e.caminho!).readAsBytesSync() : await e.ler());
+          for (final (j, img) in imgs.indexed) {
+            deZip.add((InfoArquivo('${e.nome}#${(j + 1).toString().padLeft(4, '0')}', e.data, i * 100000 + j), () async => img));
+          }
+        } else {
+          // .tar.gz/.tar.bz2/.tar.xz: descompacta para um .tar temporário
+          // (centenas de MB não cabem na memória do celular)
+          final tar = File('${raiz.path}/.importando_${DateTime.now().microsecondsSinceEpoch}_$i.tar');
+          temporarios.add(tar);
+          final entrada = e.caminho != null ? abrir(e.caminho!) : InputMemoryStream(await e.ler());
+          final saida = OutputFileStream(tar.path);
+          final ok = switch (ext) {
+            '.tar.gz' || '.tgz' => GZipDecoder().decodeStream(entrada, saida),
+            '.tar.xz' || '.txz' => XZDecoder().decodeStream(entrada, saida),
+            _ => BZip2Decoder().decodeStream(entrada, saida),
+          };
+          await saida.close();
+          if (!ok) throw const FormatException('compactação corrompida');
+          doArquivo(TarDecoder().decodeStream(abrir(tar.path)), i);
+        }
+      } catch (_) {
+        ignorados.add('${e.nome}: arquivo ilegível ou corrompido');
+        continue;
+      }
+      if (deZip.length == antes) ignorados.add(_motivoSemSuporte(e.nome, ext));
     }
     final (ordenadas, usado) = ordenarPaginas([for (final s in soltas) s.$1], ordemPaginas);
     final lerDe = {for (final s in soltas) s.$1: s.$2};
     final todas = [for (final a in ordenadas) (a, lerDe[a]!), ...deZip];
-    if (todas.isEmpty) return null;
+    Future<void> fechar() async {
+      for (final f in abertos) {
+        await f.close();
+      }
+      for (final t in temporarios) {
+        if (t.existsSync()) t.deleteSync();
+      }
+    }
+
+    if (todas.isEmpty) {
+      await fechar();
+      if (ignorados.isNotEmpty) throw FormatoNaoSuportado(ignorados.join('\n'));
+      return null;
+    }
     var base = nome.replaceAll(RegExp(r'[^\w\- ]', unicode: true), '').trim();
     if (base.isEmpty) base = 'Capítulo ${capitulos().length + 1}';
     if (base.length > 60) base = base.substring(0, 60).trim();
@@ -482,9 +576,8 @@ class Biblioteca {
       cap.arquivos[k] = info;
     }
     cap.ordemPaginas = soltas.isEmpty ? 'arquivo' : usado;
-    for (final f in abertos) {
-      await f.close();
-    }
+    await fechar();
+    if (ignorados.isNotEmpty) cap.alerta = 'Não importado: ${ignorados.join('; ')}';
     if (n == 0) {
       cap.dir.deleteSync(recursive: true);
       return null;

@@ -24,7 +24,10 @@ Future<List<Entrada>?> escolherArquivos() async {
   }
   final arquivos = await FilePicker.pickFiles(
     type: FileType.custom,
-    allowedExtensions: const ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif', 'zip', 'cbz'],
+    allowedExtensions: const [
+      'png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif', 'zip', 'cbz', 'epub', 'pdf', 'tar', 'cbt', 'gz', 'tgz', 'bz2', //
+      'tbz2', 'xz', 'txz', 'rar', 'cbr', '7z', 'cb7',
+    ],
   );
   if (arquivos.isEmpty) return null;
   return [

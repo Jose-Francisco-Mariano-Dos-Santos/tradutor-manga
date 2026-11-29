@@ -101,7 +101,7 @@ class _InicioState extends State<Inicio> {
                                 : widget.pasta != null
                                     ? 'Pasta vazia.\nToque em "Novo capítulo" ou mova capítulos para cá.'
                                     : 'Nenhum capítulo ainda.\nToque em "Novo capítulo" e escolha as páginas '
-                                        '(imagens, .zip ou .cbz).',
+                                        '(imagens, .zip, .cbz, .pdf, .epub ou .tar).',
                         textAlign: TextAlign.center),
                   ),
                 for (final x in pastas)
@@ -315,17 +315,26 @@ class _InicioState extends State<Inicio> {
     if (entradas == null || !context.mounted) return;
     final aviso = ScaffoldMessenger.of(context);
     aviso.showSnackBar(const SnackBar(content: Text('Copiando as páginas...')));
-    final cap = await p.bib.importar(cfg.$2, entradas, cfg.$1, ordemPaginas: cfg.$3);
+    Capitulo? cap;
+    try {
+      cap = await p.bib.importar(cfg.$2, entradas, cfg.$1, ordemPaginas: cfg.$3);
+    } on FormatoNaoSuportado catch (e) {
+      await limparCopias(entradas);
+      aviso.hideCurrentSnackBar();
+      aviso.showSnackBar(SnackBar(content: Text(e.mensagem), duration: const Duration(seconds: 8)));
+      return;
+    }
     await limparCopias(entradas);
     aviso.hideCurrentSnackBar();
     if (cap == null) {
       aviso.showSnackBar(const SnackBar(content: Text('Nenhuma imagem válida nos arquivos escolhidos.')));
       return;
     }
-    if (widget.pasta != null) p.organizar((i) => i.mover(capitulos: [cap.nome], destino: widget.pasta));
-    p.enfileirar(cap);
+    final novo = cap;
+    if (widget.pasta != null) p.organizar((i) => i.mover(capitulos: [novo.nome], destino: widget.pasta));
+    p.enfileirar(novo);
     if (context.mounted) {
-      Navigator.push(context, MaterialPageRoute(builder: (_) => Leitor(cap.nome)));
+      Navigator.push(context, MaterialPageRoute(builder: (_) => Leitor(novo.nome)));
     }
   }
 }

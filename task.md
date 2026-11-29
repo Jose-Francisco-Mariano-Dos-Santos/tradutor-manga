@@ -1,3 +1,12 @@
+# Fase 4 — Mais formatos de entrada (checklist) — concluída (app 1.6.0)
+
+- [x] `lib/dados/pdf.dart` — imagens do PDF em Dart puro (árvore de páginas, objstm, JPEG/Flate/hex/A85, paleta, CMYK)
+- [x] `lib/dados/ccitt.dart` — fax G4 e G3 1D (idêntico à libtiff, pixel a pixel)
+- [x] `biblioteca.dart` — .epub, .tar/.cbt, .tar.gz/.tgz/.tar.bz2/.tar.xz em fluxo; .rar/.7z e PDF sem imagem = mensagem
+- [x] Seletores (Android e PC) aceitam os tipos novos; tela mostra a mensagem
+- [x] Testes: `formatos_test.dart` (15) + PDFs reais (Pillow, mutool, Ghostscript) conferidos pixel a pixel
+- [x] testar.sh, release, docs, commit + tag
+
 # Fase 3 — Biblioteca: pastas, favoritos, lixeira, seleção (checklist) — concluída (app 1.5.0)
 
 - [x] `lib/dados/indice.dart` — Pasta (nome, cor, capa, pai), Indice em `biblioteca.json`: pastas aninhadas,
