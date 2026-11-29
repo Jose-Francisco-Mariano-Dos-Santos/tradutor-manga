@@ -1,5 +1,24 @@
 # Histórico de versões
 
+## App 1.4.2 (versionCode 2402) — 2026-11-29
+
+### Corrigido
+- **Textos fora de balão um em cima do outro.** Cada tradução era encaixada
+  sozinha, sem saber onde as vizinhas ficaram. Na página real do capítulo de
+  teste, "俺たち勇者は…" e "異界を滅ぼすことが…" se sobrepunham, e o título
+  (que o OCR leu em 2 pedaços) também. Agora o encaixe é feito em sequência:
+  balões primeiro, depois cada texto solto evita o bloco inteiro dos que já
+  foram desenhados e o lugar original dos que faltam; se não couber, a letra
+  diminui aos poucos até o mínimo legível.
+- **Letra minúscula num "balão" inventado** em narração sobre fundo em degradê
+  (9 px na mesma página): a área permitida era só a faixa de cor uniforme.
+  Agora usa a área aberta em volta quando a faixa espremeria o texto (9 → 25 px)
+  e não desenha balão extra fora de balão.
+- Mesma causa, mesma página: texto em coluna estreita com 11 px (agora 29 px).
+
+### Diagnóstico
+- `tool/grupos.dart … --plano` lista onde cada texto ficou e as colisões.
+
 ## App 1.4.1 (versionCode 2401) — 2026-11-29
 
 Fase 2 (parte 1) + correções do capítulo de teste "texto fora dos balões".

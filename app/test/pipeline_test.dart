@@ -113,6 +113,80 @@ void main() {
     expect(d.tam, greaterThanOrEqualTo(12)); // ainda legível
   });
 
+  test('REGRESSÃO: textos fora de balão vizinhos não se sobrepõem (página real, 21 linhas do OCR)', () {
+    // Página 1 do "texto fora do balo 3": narrações verticais soltas. Cada
+    // texto era encaixado sozinho: "俺たち勇者は…" e "異界を滅ぼすことが…"
+    // ficavam um sobre o outro, o título (2 grupos) também, e o fundo em
+    // degradê espremia um texto em 9 px dentro de um balão inventado.
+    final linhas = [
+      Linha(743, 361, 770, 559, '俺アレックスは', 0.68),
+      Linha(456, 410, 485, 698, '俺たちが勇者に選ばれたのど、', 0.65),
+      Linha(279, 642, 306, 867, '重なり合うように', 0.64),
+      Linha(380, 411, 401, 573, 'ゲートが現れた。', 0.53),
+      Linha(432, 410, 454, 585, 'ときを同じくして', 0.53),
+      Linha(307, 642, 329, 879, '異界は我々の住む世界と', 0.51),
+      Linha(404, 413, 429, 652, 'この世界と異界をつなぐ', 0.51),
+      Linha(713, 362, 739, 685, 'その一つである剣に選れ。', 0.50),
+      Linha(685, 361, 713, 649, '勇者の|人となっだ', 0.46),
+      Linha(449, 926, 476, 1135, 'B美界の重男者と戦い', 0.43),
+      Linha(505, 930, 530, 1071, '(俺たち勇者は欲', 0.41),
+      Linha(376, 979, 400, 1177, '使命ど0れでる', 0.39),
+      Linha(663, 27, 693, 243, '海造主である神が', 0.38),
+      Linha(596, 29, 630, 197, 'Nの武器', 0.35),
+      Linha(107, 1088, 132, 1339, '周辺での戦いにより', 0.34),
+      Linha(56, 1071, 81, 1312, '戦況は優位に進んツる', 0.33),
+      Linha(475, 926, 504, 1128, 'の向りう側の', 0.32),
+      Linha(80, 1068, 108, 1425, '巽界の勇者の一人を打ち倒しなため', 0.28),
+      Linha(399, 978, 424, 1180, '興界を域ぼすことが', 0.27),
+      Linha(252, 644, 283, 885, 'いくつる存在もるつ', 0.25),
+      Linha(696, 12, 727, 177, 'A0の世界の!', 0.21),
+    ];
+    // fundo como o da página: retícula no topo e embaixo, degradê no meio
+    final r = math.Random(8);
+    final img = Img.vazia(1280, 1808);
+    for (var y = 0; y < 1808; y++) {
+      for (var x = 0; x < 1280; x++) {
+        final reticula = y < 300 || y > 900;
+        final v = reticula ? ((x % 4 < 2 && y % 4 < 2) ? 90 : 230) : 235 - (y - 300) ~/ 12 + r.nextInt(3);
+        img.px.fillRange((y * 1280 + x) * 3, (y * 1280 + x) * 3 + 3, v);
+      }
+    }
+    for (final l in linhas) {
+      for (var y = l.y1 + 2; y < l.y2 - 2; y++) {
+        for (var x = l.x1 + 3; x < l.x2 - 3; x++) {
+          if ((y ~/ 3 + x ~/ 4).isEven) img.px.fillRange((y * 1280 + x) * 3, (y * 1280 + x) * 3 + 3, 20);
+        }
+      }
+    }
+    final a = analisar(img, linhas, const Config(origem: 'ja', sfx: 'traduzir'));
+    // traduções com o tamanho típico do português (≈ 2,3 letras por ideograma)
+    const palavras = ['outro', 'mundo', 'herói', 'escolhido', 'portal', 'nosso', 'batalha', 'contra', 'que', 'de'];
+    final trads = <String, String>{};
+    for (final g in a.grupos) {
+      final b = StringBuffer();
+      var i = g.original.length;
+      while (b.length < g.original.runes.length * 2.3) {
+        if (b.isNotEmpty) b.write(' ');
+        b.write(palavras[i++ % palavras.length]);
+      }
+      trads[g.original] = b.toString();
+    }
+    final ds = finalizar(a, trads, medidor);
+    expect(ds.length, a.grupos.length);
+    final cx = [for (final d in ds) caixaDoDesenho(d, medidor)];
+    for (var i = 0; i < cx.length; i++) {
+      for (var j = i + 1; j < cx.length; j++) {
+        final p = cx[i], q = cx[j];
+        final cruza = p[0] < q[2] && q[0] < p[2] && p[1] < q[3] && q[1] < p[3];
+        expect(cruza, isFalse, reason: 'texto $i ${ds[i].linhas} x $j ${ds[j].linhas}');
+      }
+    }
+    for (final d in ds) {
+      expect(d.elipse, isNull, reason: 'balão inventado fora de balão: ${d.linhas}');
+      expect(d.tam, greaterThanOrEqualTo(14), reason: '${d.linhas}');
+    }
+  });
+
   test('compor aplica alfa', () {
     final img = Img.vazia(4, 4);
     final rgba = Uint8List(4 * 4 * 4);

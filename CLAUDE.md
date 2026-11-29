@@ -65,7 +65,8 @@ tradutor-manga/
     │   │   ├── reconstruir.dart difundir (borrão guiado, pirâmide), patchMatch (multiescala, votação),
     │   │   │                    variacaoDaBorda, dilatarQuadrado
     │   │   ├── motor.dart       Config (+tradutor); faixasDeConteudo (OCR); analisar → Analise; finalizar → Desenho;
-    │   │   │                    coresDoGrupo; tetos de fonte (tetoPelaArea fora de balão); compor (camadas RGBA)
+    │   │   │                    coresDoGrupo; tetos de fonte (tetoPelaArea fora de balão); _semColisoes (encaixe em
+    │   │   │                    sequência, sem sobrepor); retangulosDoPlano/caixaDoDesenho; compor (camadas RGBA)
     │   │   ├── diagramador.dart encaixar texto no balão: vaos, larguras, quebrar, tentar, colarCurtas, centrosCandidatos
     │   │   ├── fonte.dart       Medidor: larguras/altura lidas do .ttf (cmap/hmtx/OS2), limpar caracteres
     │   │   ├── texto.dart       idiomas/destinos; escritaProvavel/escritaCombina (idioma trocado); filtrarRuido; limparOcr; montarOriginal; traduzirSfx;
@@ -135,7 +136,7 @@ tradutor-manga/
     └── tool/                  diagnóstico (dart run / dart compile exe)
         ├── bench.dart           benchmark AOT do motor (página sintética) + PatchMatch sobre desenho
         ├── perfil.dart          tempo por etapa da análise
-        ├── grupos.dart          como as falas de uma página real são agrupadas
+        ├── grupos.dart          como as falas de uma página real são agrupadas; --plano = onde cada texto ficou + colisões
         └── corrigir.dart        o que a correção do OCR muda em frases reais
 ```
 Dados no aparelho (não versionados): `app_flutter/biblioteca/<capítulo>/{estado.json, orig/k.img, ocr/k.json, k_N.jpg}`,
@@ -152,7 +153,7 @@ scripts/release.sh           # APKs em dist/ + conferência do R8 (scripts/confe
 cd app && dart compile exe tool/bench.dart -o /tmp/b && /tmp/b    # benchmark AOT do motor
 cd python && python3 -m unittest discover -s tests                # TRADUTOR_SO_NUMPY=1 = caminho do Termux
 ```
-Diagnóstico com páginas reais: `app/tool/grupos.dart` (como as falas são agrupadas), `app/tool/corrigir.dart` (correção do OCR).
+Diagnóstico com páginas reais: `app/tool/grupos.dart` (como as falas são agrupadas; `--plano` mostra colisões), `app/tool/corrigir.dart` (correção do OCR).
 
 ## Regras que já custaram caro
 
@@ -160,7 +161,7 @@ Diagnóstico com páginas reais: `app/tool/grupos.dart` (como as falas são agru
 - **Teste no aparelho só pelo app de teste** `…tradutor_manga.teste` (build profile). Nunca instalar/desinstalar o pacote normal em teste: apaga os capítulos do usuário.
 - **Celular do usuário** (moto g75, USB) **só com aviso**: ele usa o aparelho. Peça antes de conectar/usar. Diagnóstico com dados reais: instalar o build *debug* por cima (mesma chave), ler com `adb shell run-as com.tradutormanga.tradutor_manga`, depois reinstalar o release.
 - **PC tem 6 GB de RAM**: emulador + Gradle juntos derrubam o emulador. Compilar primeiro, ligar o emulador depois.
-- **versionCode** sobe a cada release e é igual em todos os APKs (`force-version-code-ignoring-abi`); atual em `app/pubspec.yaml` (1.4.1+2401). A 1.0.0 distribuída usava 2001.
+- **versionCode** sobe a cada release e é igual em todos os APKs (`force-version-code-ignoring-abi`); atual em `app/pubspec.yaml` (1.4.2+2402). A 1.0.0 distribuída usava 2001.
 - APK assinado com a **chave de debug deste PC** (atualizações só instalam por cima se compiladas aqui).
 - `nucleo/` não pode importar Flutter (`dart:ui`), senão sai do isolate e dos testes do host.
 - Experimento com páginas reais do usuário: arquivos só no scratchpad/fora do git (nada de mangá real em fixtures).

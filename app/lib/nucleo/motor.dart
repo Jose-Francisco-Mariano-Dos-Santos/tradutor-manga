@@ -8,6 +8,7 @@ import 'diagramador.dart';
 import 'dicionario.dart';
 import 'fonte.dart';
 import 'imagem.dart';
+import 'mascara.dart';
 import 'modelos.dart';
 import 'texto.dart';
 
@@ -256,22 +257,107 @@ List<Desenho> finalizar(Analise a, Map<String, String> traducoes, Medidor fonte,
       }
     }
   }
+  _semColisoes(diag, prontos, sminPag, caixas);
   final saida = <Desenho>[];
   for (final g in prontos) {
     final p = g.plano;
     if (p == null || p.linhas.isEmpty) continue;
     final (txt, borda) = coresDoGrupo(g);
-    if (p.balaoExtra != null && g.tipo != 'arte') {
+    if (p.balaoExtra != null && g.tipo == 'balao') {
       saida.add(Desenho(p.tam, 0, p.linhas, p.centros, txt, borda, p.balaoExtra, g.cor,
           lum(g.cor) > 120 ? _cinza : const [235, 235, 235]));
       continue;
     }
-    final b = (g.tipo == 'arte' || p.transbordou)
-        ? math.max(2, p.tam ~/ 11)
-        : (g.tipo == 'liso' ? math.max(1, p.tam ~/ 12) : 0);
-    saida.add(Desenho(p.tam, b, p.linhas, p.centros, txt, borda));
+    saida.add(Desenho(p.tam, _bordaDe(g, p), p.linhas, p.centros, txt, borda));
   }
   return saida;
+}
+
+int _bordaDe(Grupo g, Plano p) => (g.tipo == 'arte' || p.transbordou)
+    ? math.max(2, p.tam ~/ 11)
+    : (g.tipo == 'liso' ? math.max(1, p.tam ~/ 12) : 0);
+
+bool _cruza(List<double> a, List<double> b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+
+/// Cópia da região sem os retângulos [bloqueios] (página). [aberta]: parte
+/// da janela inteira em vez da área original (fundo liso em degradê vira
+/// uma faixa estreita demais).
+Regiao _livre(Regiao r, List<List<double>> bloqueios, {bool aberta = false}) {
+  final w = r.area.w, h = r.area.h;
+  final a = aberta ? (Mascara(w, h)..d.fillRange(0, w * h, 1)) : r.area.copia();
+  for (final b in bloqueios) {
+    final x0 = math.max(0, (b[0] - r.x0).floor()), y0 = math.max(0, (b[1] - r.y0).floor());
+    final x1 = math.min(w, (b[2] - r.x0).ceil()), y1 = math.min(h, (b[3] - r.y0).ceil());
+    for (var y = y0; y < y1; y++) {
+      if (x0 < x1) a.d.fillRange(y * w + x0, y * w + x1, 0);
+    }
+  }
+  return Regiao(r.x0, r.y0, a, r.fundo, r.fechada);
+}
+
+/// Texto fora de balão não tem borda que o segure: cada um era encaixado
+/// sozinho e as traduções de blocos vizinhos se sobrepunham. Encaixa em
+/// sequência (balões primeiro, que ficam presos neles): cada texto fora de
+/// balão evita o que já foi desenhado e o lugar original dos que faltam;
+/// se ainda cruzar, diminui a letra até o mínimo.
+void _semColisoes(Diagramador diag, List<Grupo> grupos, int sminPag, List<(Grupo, (int, int, int, int))> caixas) {
+  final ordem = [...grupos.where((g) => g.tipo == 'balao'), ...grupos.where((g) => g.tipo != 'balao')];
+  final ocupado = <List<double>>[];
+  final feitos = <Grupo>{};
+  for (final g in ordem) {
+    feitos.add(g);
+    if (g.plano == null) continue;
+    if (g.tipo != 'balao') {
+      final folga = math.max(4.0, g.plano!.tam * 0.3);
+      final bloqueios = [
+        for (final r in ocupado) [r[0] - folga, r[1] - folga, r[2] + folga, r[3] + folga],
+        for (final (o, (a, b, c, d)) in caixas)
+          if (!feitos.contains(o) && grupos.contains(o)) [a - 2.0, b - 2.0, c + 2.0, d + 2.0],
+      ];
+      final p = _melhorLivre(diag, g, sminPag, caixas, bloqueios);
+      if (p != null) g.plano = p;
+    }
+    // o bloco inteiro, não linha por linha: senão a última linha de um
+    // texto entra por baixo do outro e os dois parecem uma fala só
+    ocupado.add(_caixaDe(retangulosDoPlano(g.plano!, diag.fonte, _bordaDe(g, g.plano!))));
+  }
+}
+
+List<double> _caixaDe(List<List<double>> rs) => [
+      rs.map((r) => r[0]).reduce(math.min),
+      rs.map((r) => r[1]).reduce(math.min),
+      rs.map((r) => r[2]).reduce(math.max),
+      rs.map((r) => r[3]).reduce(math.max),
+    ];
+
+/// Melhor plano de [g] sem cruzar [bloqueios]: área original e aberta,
+/// letra caindo 15% por vez. null = nenhum plano válido (fica o atual).
+Plano? _melhorLivre(Diagramador diag, Grupo g, int sminPag, List<(Grupo, (int, int, int, int))> caixas,
+    List<List<double>> bloqueios) {
+  final original = g.regiao!, tetoOriginal = g.tamanhoMax;
+  bool livre(Plano p) {
+    final c = _caixaDe(retangulosDoPlano(p, diag.fonte, _bordaDe(g, p)));
+    return bloqueios.every((b) => !_cruza(c, b));
+  }
+  Plano? melhor;
+  try {
+    for (var teto = tetoOriginal; teto >= 8; teto = (teto * 0.85).floor()) {
+      g.tamanhoMax = teto;
+      for (final aberta in [false, true]) {
+        g.regiao = _livre(original, bloqueios, aberta: aberta);
+        final p = _planejar(diag, g, sminPag, caixas);
+        if (p.transbordou || !livre(p)) continue;
+        // fica a de letra maior: a área original de um fundo em degradê é
+        // uma faixa estreita que espremia o texto (11 px, balão extra)
+        if (melhor == null || p.tam > melhor.tam) melhor = p;
+      }
+      if (melhor != null) break;
+    }
+  } finally {
+    g.regiao = original;
+    g.tamanhoMax = tetoOriginal;
+  }
+  return melhor;
 }
 
 Plano _planejar(Diagramador diag, Grupo g, int sminPag, List<(Grupo, (int, int, int, int))> caixas) {
@@ -300,6 +386,26 @@ Plano _planejar(Diagramador diag, Grupo g, int sminPag, List<(Grupo, (int, int, 
   }
   return p;
 }
+
+/// Retângulos [x0, y0, x1, y1] que as linhas de um plano ocupam na página
+/// (cada linha centrada no seu ponto, altura da linha da fonte, + contorno).
+List<List<double>> retangulosDoPlano(Plano p, Medidor fonte, [int borda = 0]) {
+  final lh = fonte.alturaLinha(p.tam);
+  return [
+    for (var i = 0; i < p.linhas.length; i++)
+      [
+        p.centros[i].$1 - fonte.largura(p.tam, p.linhas[i]) / 2 - borda,
+        p.centros[i].$2 - lh / 2 - borda,
+        p.centros[i].$1 + fonte.largura(p.tam, p.linhas[i]) / 2 + borda,
+        p.centros[i].$2 + lh / 2 + borda,
+      ],
+    if (p.balaoExtra != null) p.balaoExtra!,
+  ];
+}
+
+/// Caixa que um texto desenhado ocupa (todas as linhas + balão extra).
+List<double> caixaDoDesenho(Desenho d, Medidor fonte) =>
+    _caixaDe(retangulosDoPlano(Plano(d.tam, d.linhas, d.centros, false, d.elipse), fonte, d.borda));
 
 /// Aplica as camadas de texto (alfa não pré-multiplicado) sobre a página.
 void compor(Img img, List<Camada> camadas) {

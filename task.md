@@ -12,9 +12,15 @@ Correções do capítulo real "texto fora dos baloes" (2 páginas japonesas, cri
 - [x] Texto fora do balão grande demais: tetoPelaArea (fatorAreaFora 1.6)
 - [x] Release 1.4.1
 
+Colisão de textos (capítulo real "texto fora do balo 3", página 1):
+- [x] Encaixe em sequência sem sobrepor (_semColisoes), bloco inteiro bloqueado
+- [x] Degradê: área aberta quando a original espremeria; sem balão extra fora de balão
+- [x] Diagnóstico --plano no tool/grupos.dart; conferido nas 5 páginas reais (0 colisões)
+- [x] Release 1.4.2
+
 Detecção e encaixe (precisa de páginas reais com texto fora de balão):
 - [ ] Classificar `arte`/`liso` também por densidade de bordas e variância local
 - [ ] Tipo `caixa` (legenda em retângulo fechado)
 - [x] Agrupar legendas/narração por alinhamento (juntarColunasAlinhadas; página real)
-- [ ] Encaixe fora de balão: posição livre perto do original (mapa de espaço calmo), contorno, caixa semitransparente opcional
+- [ ] Encaixe fora de balão: mapa de espaço calmo (poucas bordas) e caixa semitransparente opcional (posição livre e contorno já feitos)
 - [ ] Testes com páginas reais + `scripts/testar.sh`, release, docs, commit
