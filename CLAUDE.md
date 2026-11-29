@@ -22,6 +22,7 @@ Idioma do projeto (código, commits, docs, conversa): **português**.
 tradutor-manga/
 ├── CLAUDE.md                  este mapa (ler primeiro)
 ├── implementation_plan.md     plano em andamento: fases 1–7, decisões, fontes
+├── task.md                    checklist da fase em execução
 ├── README.md                  instalar, compartilhar APK, desenvolver, assinatura
 ├── CHANGELOG.md               o que mudou em cada versão (app e script)
 ├── .gitignore                 build/, .dart_tool/, dist/, *.apk, chaves (*.jks, key.properties)
@@ -73,18 +74,30 @@ tradutor-manga/
     │   │   ├── trabalhador.dart isolate de trabalho (OpenCV): abrir/analisar/finalizar/compor; decodificar;
     │   │   │                    gravarTiles (JPEG ≤ 4000 px); inpaint TELEA; dicionário por idioma
     │   │   ├── ocr.dart         LeitorOcr (ML Kit por escrita), scriptDo, removerDuplicadas
-    │   │   ├── tradutor.dart    Tradutor (cache .jsonl versionado: versaoCache), linguaDo, mensagemDeErro,
-    │   │   │                    MotorTraducao/GerenciadorModelos (ML Kit), CacheTraducao
+    │   │   ├── tradutor.dart    Tradutor: cadeia online → ML Kit (reserva), aviso, contexto do capítulo,
+    │   │   │                    cache .jsonl por motor (versaoCache); criarMotorOnline; linguaDo, mensagemDeErro,
+    │   │   │                    GerenciadorModelos/MotorMlKit, CacheTraducao
+    │   │   ├── traducao/        motores online (http; testes com MockClient)
+    │   │   │   ├── motor.dart     MotorTraducao (traduzirLote, id), ErroTraducao(status), InfoMotor/motoresOnline,
+    │   │   │   │                  pedirJson (erros HTTP legíveis), blocos
+    │   │   │   ├── llm.dart       MotorLlm: prompt de mangá, falas numeradas → JSON, refaz id faltando
+    │   │   │   ├── groq.dart      MotorGroq (chat/completions, modo JSON)
+    │   │   │   ├── gemini.dart    MotorGemini (generateContent)
+    │   │   │   ├── deepl.dart     MotorDeepl (lote + context, :fx = grátis, uso do mês)
+    │   │   │   ├── microsoft.dart MotorMicrosoft (Azure v3, região)
+    │   │   │   └── libretranslate.dart MotorLibre (servidor configurável)
     │   │   ├── render.dart      desenha o texto na GPU (PictureRecorder) em camadas pequenas
     │   │   └── arquivos.dart    escolherArquivos (Android: canal nativo com hora do download), limparCopias
     │   ├── dados/
+    │   │   ├── preferencias.dart Preferencias (cadeia de motores + extras em tradutores.json; ordemPara/motores),
+    │   │   │                    Cofre/CofreSeguro (chaves só no flutter_secure_storage)
     │   │   └── biblioteca.dart  Capitulo (estado.json, orig/, ocr/, k_N.jpg); importar (.zip/.cbz/imagens);
     │   │                        dimensoes (cabeçalho); ordens/ordenarCapitulos; ordensPaginas/ordenarPaginas;
     │   │                        reordenarPaginas; exportarCbz; ordemNatural
     │   └── ui/
-    │       ├── inicio.dart      lista de capítulos, menu de ordem, "Novo capítulo" (idiomas, estilo, SFX, ordem das páginas)
+    │       ├── inicio.dart      lista de capítulos, menu de ordem, "Novo capítulo" (idiomas, tradutor, estilo, SFX, ordem das páginas)
     │       ├── leitor.dart      páginas em tiles, faixa de falha, menu (refazer, ordem das páginas, .cbz, apagar)
-    │       └── config.dart      idiomas baixados (ML Kit), limpar cache, desempenho
+    │       └── config.dart      idiomas baixados (ML Kit), seção Tradutor (ligar/ordem/chave/testar), limpar cache, desempenho
     ├── android/
     │   ├── app/build.gradle.kts  minSdk 24, ML Kit (coreano/japonês/chinês), R8, profile = app de teste
     │   │                         (…tradutor_manga.teste), arquiteturas pelo --target-platform
@@ -97,7 +110,9 @@ tradutor-manga/
     │   ├── gradle.properties     force-version-code-ignoring-abi
     │   └── settings.gradle.kts, gradle/wrapper/gradle-wrapper.properties   gerados
     ├── test/                  testes de unidade/widget (host, sem celular)
-    │   ├── fakes.dart           AmbienteFalso, TrilhaFalsa, OcrFalso, ModelosFalsos, MotorFalso, png()
+    │   ├── fakes.dart           AmbienteFalso (cofre, cliente HTTP), TrilhaFalsa, OcrFalso, ModelosFalsos,
+    │   │                        MotorFalso, OnlineFalso, CofreMemoria, png()
+    │   ├── traducao_online_test.dart motores online (MockClient), cadeia/reserva, preferências, chave fora dos arquivos
     │   ├── logica_test.dart     SFX, limparOcr, máscaras, encaixar, estrutura
     │   ├── pipeline_test.dart   página sintética 800x3000 (= Python), compor, faixas do OCR
     │   ├── processador_test.dart esteira inteira com peças falsas (falhas, cache, prioridade, apagar, refazer)
@@ -117,7 +132,8 @@ tradutor-manga/
         └── corrigir.dart        o que a correção do OCR muda em frases reais
 ```
 Dados no aparelho (não versionados): `app_flutter/biblioteca/<capítulo>/{estado.json, orig/k.img, ocr/k.json, k_N.jpg}`,
-`ultima_config.json`, `preferencias.json`, `cache_traducao.jsonl`.
+`ultima_config.json`, `preferencias.json`, `tradutores.json` (motores ligados/ordem, sem chaves), `cache_traducao.jsonl`.
+Chaves das APIs: só no cofre do aparelho (`chave_<motor>` no flutter_secure_storage).
 
 ## Comandos
 
@@ -137,13 +153,16 @@ Diagnóstico com páginas reais: `app/tool/grupos.dart` (como as falas são agru
 - **Teste no aparelho só pelo app de teste** `…tradutor_manga.teste` (build profile). Nunca instalar/desinstalar o pacote normal em teste: apaga os capítulos do usuário.
 - **Celular do usuário** (moto g75, USB) **só com aviso**: ele usa o aparelho. Peça antes de conectar/usar. Diagnóstico com dados reais: instalar o build *debug* por cima (mesma chave), ler com `adb shell run-as com.tradutormanga.tradutor_manga`, depois reinstalar o release.
 - **PC tem 6 GB de RAM**: emulador + Gradle juntos derrubam o emulador. Compilar primeiro, ligar o emulador depois.
-- **versionCode** sobe a cada release e é igual em todos os APKs (`force-version-code-ignoring-abi`); atual em `app/pubspec.yaml` (1.3.0+2300). A 1.0.0 distribuída usava 2001.
+- **versionCode** sobe a cada release e é igual em todos os APKs (`force-version-code-ignoring-abi`); atual em `app/pubspec.yaml` (1.4.0+2400). A 1.0.0 distribuída usava 2001.
 - APK assinado com a **chave de debug deste PC** (atualizações só instalam por cima se compiladas aqui).
 - `nucleo/` não pode importar Flutter (`dart:ui`), senão sai do isolate e dos testes do host.
 - Velocidade importa (alvo: celular de até R$ 700): nada de laço por pixel na thread da interface; máscaras no isolate, OpenCV para codecs/inpaint.
 - Mudou o que vai para o tradutor? Suba `Tradutor.versaoCache` (senão traduções velhas voltam do cache).
 - Correção de bug = teste de regressão que **falha sem a correção** (conferir revertendo).
-- Chaves de API (fase 1) só em `flutter_secure_storage`; nunca em `estado.json`, `.cbz` ou git.
+- Chaves de API só em `flutter_secure_storage` (`Cofre`); nunca em `estado.json`, `tradutores.json`, `.cbz` ou git
+  (teste "a chave não vai para nenhum arquivo" em `traducao_online_test.dart`).
+- Motor de tradução novo: classe em `servicos/traducao/`, ficha em `motoresOnline`, caso em `criarMotorOnline`,
+  teste com `MockClient`; erro de servidor sempre por `pedirJson` (mensagem legível + `status`).
 
 ## Fluxo de trabalho
 
@@ -156,4 +175,4 @@ Diagnóstico com páginas reais: `app/tool/grupos.dart` (como as falas são agru
 ## Estado do plano
 
 Fases (ver `implementation_plan.md`): 1 tradutores online (DeepL, Groq, Microsoft, Gemini, LibreTranslate + offline) · 2 texto fora de balão + reconstrução (PatchMatch, borrão guiado) · 3 pastas/favoritos/lixeira/seleção · 4 PDF/tar/tar.gz · 5 perfil e estatísticas · 6 senha · 7 compartilhar por pacote e link na Wi-Fi (7b: Magic Wormhole).
-**Próxima: fase 1 (aguardando aprovação do usuário para começar).**
+Fase 1 feita (app 1.4.0). **Próxima: fase 2 (aguardando aprovação do usuário para começar).**

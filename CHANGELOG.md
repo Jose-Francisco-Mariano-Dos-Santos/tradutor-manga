@@ -1,5 +1,27 @@
 # Histórico de versões
 
+## App 1.4.0 (versionCode 2400) e script — 2026-11-29
+
+### Novo
+- **Escolha do tradutor** (Configurações › Tradutor): Groq (IA), DeepL,
+  Microsoft Translator, Gemini (IA) e LibreTranslate, além do ML Kit no aparelho.
+  Ligue os que quiser, cole a chave grátis de cada um e ponha na ordem; o
+  botão "Testar" confere a chave (no DeepL mostra também o consumo do mês).
+- Os online recebem **a página inteira num pedido**, na ordem de leitura, com as
+  falas anteriores do capítulo como contexto (nomes e tom se mantêm). Groq e
+  Gemini devolvem as falas numeradas; uma que faltar é refeita sozinha.
+- **Reserva automática:** sem internet, cota esgotada ou chave inválida, as
+  falas passam para o próximo tradutor da lista e, por último, para o do
+  aparelho. O aviso diz o que aconteceu ("Groq: sem internet → usando DeepL").
+- "Novo capítulo" escolhe o tradutor do capítulo (padrão = o 1º da lista).
+- As chaves ficam só no cofre do aparelho (Keystore do Android), nunca nos
+  capítulos, no .cbz ou nos arquivos do app.
+- Script: `--tradutor deepl` com a chave em `DEEPL_KEY` (sem cota, cai nos grátis).
+
+### Mudou
+- Cache de traduções separado por tradutor (`versaoCache` 3): traduções do
+  ML Kit não tomam o lugar das da IA.
+
 ## App 1.3.0 (versionCode 2300) e script — 2026-11-29
 
 ### Corrigido

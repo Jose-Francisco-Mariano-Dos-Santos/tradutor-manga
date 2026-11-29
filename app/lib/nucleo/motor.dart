@@ -13,10 +13,19 @@ import 'texto.dart';
 
 class Config {
   final String origem, destino, estilo, sfx;
-  const Config({this.origem = 'ko', this.destino = 'pt', this.estilo = 'auto', this.sfx = 'auto'});
-  Map<String, String> toJson() => {'de': origem, 'para': destino, 'estilo': estilo, 'sfx': sfx};
+
+  /// Motor de tradução do capítulo: '' = o padrão das configurações; 'mlkit' = só no aparelho.
+  final String tradutor;
+  const Config(
+      {this.origem = 'ko', this.destino = 'pt', this.estilo = 'auto', this.sfx = 'auto', this.tradutor = ''});
+  Map<String, String> toJson() =>
+      {'de': origem, 'para': destino, 'estilo': estilo, 'sfx': sfx, if (tradutor.isNotEmpty) 'tradutor': tradutor};
   factory Config.fromJson(Map j) => Config(
-      origem: j['de'] ?? 'ko', destino: j['para'] ?? 'pt', estilo: j['estilo'] ?? 'auto', sfx: j['sfx'] ?? 'auto');
+      origem: j['de'] ?? 'ko',
+      destino: j['para'] ?? 'pt',
+      estilo: j['estilo'] ?? 'auto',
+      sfx: j['sfx'] ?? 'auto',
+      tradutor: j['tradutor'] ?? '');
 }
 
 /// O que mandar desenhar (na GPU, no isolate da interface).

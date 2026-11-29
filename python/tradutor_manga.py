@@ -38,6 +38,8 @@ USO
 
   Opções úteis:  --ocr local|nuvem   --estilo auto|maiusculas|normal
                  --sfx auto|traduzir|manter  (onomatopeias; ou TRADUTOR_SFX=...)
+                 --tradutor deepl  (DeepL primeiro; chave em DEEPL_KEY=...; ou
+                   TRADUTOR_MOTOR=deepl). Sem cota/internet cai nos grátis.
                    auto: dicionário de onomatopeias; texto na arte que for frase é
                    traduzido; onomatopeia desconhecida fica original (sem apagar a arte)
                  --fonte arquivo.ttf (qualquer fonte de quadrinho com acentos;
@@ -1462,6 +1464,7 @@ INTRADUZIVEL = "\x00"        # marca no cache: manter o original, não é falha
 class Tradutor:
     """Vários tradutores grátis com troca automática e cache em disco.
 
+      0. deepl    — só com --tradutor deepl (TRADUTOR_MOTOR) + DEEPL_KEY
       1. gtx      — endpoint do Google usado pelo app/extensão
       2. google   — Google Tradutor via deep-translator
       3. mymemory — MyMemory (outra empresa; ~5 mil caracteres/dia grátis)
@@ -1485,11 +1488,42 @@ class Tradutor:
         self.falhou = False
         self.servicos = [("gtx", self._gtx), ("google", self._deep_google),
                          ("mymemory", self._mymemory)]
+        self.motor = "auto"
+        self.deepl_chave = os.environ.get("DEEPL_KEY", "").strip()
+        if (os.environ.get("TRADUTOR_MOTOR") or "auto").lower() == "deepl":
+            if self.deepl_chave:
+                self.motor = "deepl"
+                self.servicos.insert(0, ("deepl", self._deepl))
+            else:
+                log("[!] --tradutor deepl sem a variável DEEPL_KEY: usando os grátis.")
 
     def _k(self, t: str) -> str:
-        return f"{self.origem}|{self.destino}|{t}"
+        # o motor entra na chave (igual ao app): DeepL não reaproveita o gtx
+        pre = "" if self.motor == "auto" else f"{self.motor}|"
+        return f"{pre}{self.origem}|{self.destino}|{t}"
 
     # --- serviços ---
+    def _deepl(self, texto: str) -> str:
+        """Uma fala por linha, todas num pedido (mesmo número de linhas na volta)."""
+        host = "api-free.deepl.com" if self.deepl_chave.endswith(":fx") else "api.deepl.com"
+        alvo = {"pt": "PT-BR", "en": "EN-US"}.get(self.destino.lower(),
+                                                  self.destino.split("-")[0].upper())
+        r = self.requests.post(f"https://{host}/v2/translate",
+                               headers={"Authorization": f"DeepL-Auth-Key {self.deepl_chave}"},
+                               json={"text": texto.split("\n"),
+                                     "source_lang": self.origem.split("-")[0].upper(),
+                                     "target_lang": alvo},
+                               timeout=(10, 60))
+        erro = {401: "chave inválida", 403: "chave inválida", 456: "cota do mês esgotada",
+                429: "limite de pedidos; tente mais tarde"}.get(r.status_code)
+        if erro:
+            raise RuntimeError(f"DeepL: {erro}")
+        r.raise_for_status()
+        saida = [t["text"].replace("\n", " ") for t in r.json()["translations"]]
+        if not any(s.strip() for s in saida):
+            raise RuntimeError("resposta vazia")
+        return "\n".join(saida)
+
     def _gtx(self, texto: str) -> str:
         r = self.requests.get(
             "https://translate.googleapis.com/translate_a/single",
@@ -4422,6 +4456,9 @@ def main():
                        help="onomatopeias/texto na arte: auto = dicionário, frases "
                             "traduzidas, o resto fica original (padrão); traduzir = tudo; "
                             "manter = nunca mexe")
+        p.add_argument("--tradutor", choices=["auto", "deepl"], default=None,
+                       help="deepl = DeepL primeiro (chave na variável DEEPL_KEY; grátis: "
+                            "500 mil caracteres/mês); se falhar, cai nos grátis")
 
     t = sub.add_parser("traduzir", help="traduz imagem, pasta, .zip ou .cbz")
     t.add_argument("entrada")
@@ -4459,6 +4496,8 @@ def main():
         log(f"[!] Falta uma biblioteca: {_FALTA_BASE.name or _FALTA_BASE}\n"
             "    Rode uma vez:  python tradutor_manga.py preparar")
         sys.exit(1)
+    if getattr(args, "tradutor", None):
+        os.environ["TRADUTOR_MOTOR"] = args.tradutor
     args.func(args)
 
 

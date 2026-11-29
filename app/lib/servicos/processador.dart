@@ -1,6 +1,6 @@
 // Esteira de processamento: N trilhas (isolates) em paralelo; cada página
 // passa por abrir (isolate) -> OCR (ML Kit, nativo) -> analisar (isolate) ->
-// traduzir (ML Kit, nativo) -> encaixar (isolate) -> texto (GPU) -> gravar
+// traduzir (online escolhido ou ML Kit) -> encaixar (isolate) -> texto (GPU) -> gravar
 // (isolate). Enquanto uma página espera o OCR, outra está sendo processada.
 // Páginas na tela passam na frente.
 //
@@ -15,6 +15,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../dados/biblioteca.dart';
+import '../dados/preferencias.dart';
 import '../nucleo/modelos.dart';
 import '../nucleo/motor.dart';
 import 'ocr.dart';
@@ -45,7 +46,8 @@ abstract class Ambiente {
   Future<Directory> pastaTemporaria();
   Future<List<Trilha>> criarTrilhas();
   Ocr criarOcr(String idioma);
-  Tradutor criarTradutor(String de, String para, CacheTraducao cache);
+  Tradutor criarTradutor(String de, String para, CacheTraducao cache, List<MotorTraducao> online);
+  Preferencias criarPreferencias(Directory dados);
   Future<List<Camada>> desenhar(List<Desenho> desenhos);
 
   /// Lista de palavras do idioma (bytes, uma por linha), ou null se não houver.
@@ -69,7 +71,10 @@ class AmbienteReal implements Ambiente {
   @override
   Ocr criarOcr(String idioma) => LeitorOcr(idioma);
   @override
-  Tradutor criarTradutor(String de, String para, CacheTraducao cache) => Tradutor(de, para, cache);
+  Tradutor criarTradutor(String de, String para, CacheTraducao cache, List<MotorTraducao> online) =>
+      Tradutor(de, para, cache, online: online);
+  @override
+  Preferencias criarPreferencias(Directory dados) => Preferencias(File('${dados.path}/tradutores.json'), CofreSeguro());
   @override
   Future<List<Camada>> desenhar(List<Desenho> desenhos) => desenharCamadas(desenhos);
 
@@ -87,6 +92,7 @@ class Processador extends ChangeNotifier {
 
   late final Biblioteca bib;
   late final CacheTraducao cacheTrad;
+  late final Preferencias prefs;
   late final List<Trilha> _trilhas;
   final _fila = <Capitulo>[];
   Capitulo? atual;
@@ -104,6 +110,7 @@ class Processador extends ChangeNotifier {
     final dados = await ambiente.pastaDados();
     bib = Biblioteca(Directory('${dados.path}/biblioteca'));
     cacheTrad = CacheTraducao(File('${dados.path}/cache_traducao.jsonl'));
+    prefs = ambiente.criarPreferencias(dados);
     _trilhas = await ambiente.criarTrilhas();
     // capítulos interrompidos (app fechado no meio) continuam sozinhos
     for (final c in ordenarCapitulos(bib.capitulos(), 'data')) {
@@ -205,7 +212,13 @@ class Processador extends ChangeNotifier {
       _dicionariosEnviados.add(idioma);
     }
     final ocr = ambiente.criarOcr(c.cfg.origem);
-    final trad = ambiente.criarTradutor(c.cfg.origem, c.cfg.destino, cacheTrad);
+    var online = <MotorTraducao>[];
+    try {
+      online = await prefs.motores(c.cfg.tradutor, c.cfg.origem, c.cfg.destino);
+    } catch (e) {
+      _avisar('Não consegui ler as chaves dos tradutores (${mensagemDeErro(e)}); usando o do aparelho');
+    }
+    final trad = ambiente.criarTradutor(c.cfg.origem, c.cfg.destino, cacheTrad, online);
     try {
       await Future.wait([
         for (final t in _trilhas)
@@ -250,11 +263,11 @@ class Processador extends ChangeNotifier {
       var trads = <String, String>{};
       if (textos.isNotEmpty) {
         try {
-          if (!trad.mesmoIdioma && !await trad.modelos.baixado(c.cfg.origem)) {
+          if (trad.offlinePrimeiro && !trad.mesmoIdioma && !await trad.modelos.baixado(c.cfg.origem)) {
             _avisar('Baixando o idioma (só na 1ª vez, precisa de internet)...');
           }
           trads = await trad.traduzir(textos);
-          _avisar(null);
+          _avisar(trad.aviso);
         } catch (e) {
           _avisar('Tradução indisponível: ${mensagemDeErro(e)}');
           falhouTraducao = true;

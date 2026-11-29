@@ -54,4 +54,35 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Tentar de novo'), findsNothing);
   });
+
+  testWidgets('ligar a Groq pede a chave, guarda no cofre e vira o 1º da lista', (t) async {
+    await abrir(t);
+    final groq = find.byKey(const ValueKey('motor-groq'));
+    final chavegroq = find.descendant(of: groq, matching: find.byType(Switch));
+    await t.scrollUntilVisible(chavegroq, 200);
+    await t.ensureVisible(chavegroq);
+    await t.pumpAndSettle();
+    await t.tap(chavegroq);
+    await t.pumpAndSettle();
+    await t.enterText(find.byKey(const ValueKey('campo-chave')), 'gsk_teste');
+    await t.tap(find.text('Salvar'));
+    await t.pumpAndSettle();
+    expect(proc.prefs.cadeia, ['groq']);
+    expect(amb.cofre.m['chave_groq'], 'gsk_teste');
+    expect(find.descendant(of: groq, matching: find.text('1. Groq (IA)')), findsOneWidget);
+  });
+
+  testWidgets('cancelar sem chave não liga o motor', (t) async {
+    await abrir(t);
+    final deepl = find.byKey(const ValueKey('motor-deepl'));
+    final chavedeepl = find.descendant(of: deepl, matching: find.byType(Switch));
+    await t.scrollUntilVisible(chavedeepl, 200);
+    await t.ensureVisible(chavedeepl);
+    await t.pumpAndSettle();
+    await t.tap(chavedeepl);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Cancelar'));
+    await t.pumpAndSettle();
+    expect(proc.prefs.cadeia, isEmpty);
+  });
 }

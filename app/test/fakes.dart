@@ -2,6 +2,9 @@
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:tradutor_manga/dados/preferencias.dart';
 import 'package:tradutor_manga/nucleo/modelos.dart';
 import 'package:tradutor_manga/nucleo/motor.dart';
 import 'package:tradutor_manga/servicos/processador.dart';
@@ -110,7 +113,7 @@ class ModelosFalsos implements GerenciadorModelos {
   }
 }
 
-class MotorFalso implements MotorTraducao {
+class MotorFalso extends MotorTraducao {
   final mapa = <String, String>{'안녕하세요': 'Olá'};
   int chamadas = 0;
   Object? erro;
@@ -120,9 +123,44 @@ class MotorFalso implements MotorTraducao {
     if (erro != null) throw erro!;
     return mapa[texto] ?? 'tradução de $texto';
   }
+}
+
+/// Motor "online" falso: traduz o lote inteiro de uma vez ou lança [erro].
+class OnlineFalso extends MotorTraducao {
+  @override
+  final String id;
+  final String prefixo;
+  Object? erro;
+  final lotes = <List<String>>[];
+  final contextos = <List<Par>>[];
+  bool fechado = false;
+  OnlineFalso(this.id, [String? prefixo]) : prefixo = prefixo ?? '$id:';
 
   @override
-  Future<void> fechar() async {}
+  bool get precisaInternet => true;
+  @override
+  Future<String> traduzir(String texto) async => (await traduzirLote([texto])).first;
+  @override
+  Future<List<String>> traduzirLote(List<String> textos, {List<Par> contexto = const []}) async {
+    lotes.add(textos);
+    contextos.add(contexto);
+    if (erro != null) throw erro!;
+    return [for (final t in textos) '$prefixo $t'];
+  }
+
+  @override
+  Future<void> fechar() async => fechado = true;
+}
+
+/// Cofre em memória (o real é o Keystore do Android).
+class CofreMemoria implements Cofre {
+  final m = <String, String>{};
+  @override
+  Future<String?> ler(String nome) async => m[nome];
+  @override
+  Future<void> gravar(String nome, String valor) async => m[nome] = valor;
+  @override
+  Future<void> apagar(String nome) async => m.remove(nome);
 }
 
 class AmbienteFalso implements Ambiente {
@@ -146,9 +184,23 @@ class AmbienteFalso implements Ambiente {
 
   @override
   Ocr criarOcr(String idioma) => ocr;
+  final cofre = CofreMemoria();
+
+  /// Respostas HTTP dos tradutores online (nenhum teste usa a internet).
+  http.Client cliente = MockClient((_) async => http.Response('{}', 500));
+
+  /// Motores online passados para o último tradutor criado.
+  List<MotorTraducao> ultimosOnline = const [];
+
   @override
-  Tradutor criarTradutor(String de, String para, cache) =>
-      Tradutor(de, para, cache, modelos: modelos, motor: (_, _) => motor);
+  Tradutor criarTradutor(String de, String para, cache, List<MotorTraducao> online) {
+    ultimosOnline = online;
+    return Tradutor(de, para, cache, modelos: modelos, motor: (_, _) => motor, online: online);
+  }
+
+  @override
+  Preferencias criarPreferencias(Directory dados) =>
+      Preferencias(File('${dados.path}/tradutores.json'), cofre, cliente: () => cliente);
   @override
   Future<List<Camada>> desenhar(List<Desenho> desenhos) async => [];
 

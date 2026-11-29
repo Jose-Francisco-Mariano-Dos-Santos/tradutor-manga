@@ -6,7 +6,13 @@ marcadas **[DECIDIR]** estão no fim.
 
 ---
 
-## Fase 1 — Escolha do tradutor (offline e online)
+## Fase 1 — Escolha do tradutor (offline e online) — ✅ FEITA (app 1.4.0, 2026-11-29)
+
+Como ficou: motores em `lib/servicos/traducao/` (um arquivo por motor; `MotorLlm` comum a
+Groq/Gemini), cadeia em `Tradutor` (online na ordem → ML Kit), preferências em
+`lib/dados/preferencias.dart` (`tradutores.json` sem chaves; chaves no `CofreSeguro`).
+Desvios do plano: `traducao/motor.dart` em vez de mover a interface; motor que der 401/403/456
+fica desligado no resto do capítulo; "consumo do mês" só existe na API do DeepL (no "Testar").
 
 | Motor | Tipo | Grátis | Qualidade / contexto | Velocidade |
 |---|---|---|---|---|

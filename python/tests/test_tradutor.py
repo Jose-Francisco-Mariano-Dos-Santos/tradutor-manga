@@ -215,5 +215,63 @@ class TestArquivos(unittest.TestCase):
         self.assertFalse(tm.imagem_valida(b"lixo"))
 
 
+class _Resposta:
+    def __init__(self, status, corpo):
+        self.status_code, self._corpo = status, corpo
+
+    def json(self):
+        return self._corpo
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise RuntimeError(f"HTTP {self.status_code}")
+
+
+class _RequestsFalso:
+    def __init__(self, status=200):
+        self.status, self.pedidos = status, []
+
+    def post(self, url, headers=None, json=None, timeout=None):
+        self.pedidos.append((url, headers, json))
+        return _Resposta(self.status, {"translations": [{"text": f"pt {t}"} for t in json["text"]]})
+
+
+class TestDeepl(unittest.TestCase):
+    def setUp(self):
+        self._env = {k: os.environ.get(k) for k in ("TRADUTOR_MOTOR", "DEEPL_KEY")}
+        os.environ["TRADUTOR_MOTOR"] = "deepl"
+        os.environ["DEEPL_KEY"] = "abc:fx"
+
+    def tearDown(self):
+        for k, v in self._env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+    def test_deepl_primeiro_lote_e_idiomas(self):
+        t = tm.Tradutor("ko", "pt")
+        self.assertEqual(t.servicos[0][0], "deepl")
+        t.requests = _RequestsFalso()
+        self.assertEqual(t._deepl("안녕\n잘 가"), "pt 안녕\npt 잘 가")
+        url, cab, corpo = t.requests.pedidos[0]
+        self.assertEqual(url, "https://api-free.deepl.com/v2/translate")
+        self.assertEqual(cab["Authorization"], "DeepL-Auth-Key abc:fx")
+        self.assertEqual(corpo, {"text": ["안녕", "잘 가"], "source_lang": "KO", "target_lang": "PT-BR"})
+        self.assertTrue(t._k("x").startswith("deepl|"))   # cache separado do gtx
+
+    def test_cota_esgotada_vira_erro_legivel(self):
+        t = tm.Tradutor("en", "pt")
+        t.requests = _RequestsFalso(456)
+        with self.assertRaisesRegex(RuntimeError, "cota do mês esgotada"):
+            t._deepl("Hi")
+
+    def test_sem_chave_usa_os_gratis(self):
+        os.environ["DEEPL_KEY"] = ""
+        t = tm.Tradutor("en", "pt")
+        self.assertEqual([n for n, _ in t.servicos], ["gtx", "google", "mymemory"])
+        self.assertFalse(t._k("x").startswith("deepl|"))
+
+
 if __name__ == "__main__":
     unittest.main()

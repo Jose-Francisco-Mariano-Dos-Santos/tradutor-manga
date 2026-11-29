@@ -190,7 +190,7 @@ void main() {
   });
 }
 
-class _MotorEco implements MotorTraducao {
+class _MotorEco extends MotorTraducao {
   final List<String> enviados;
   _MotorEco(this.enviados);
   @override
@@ -198,7 +198,4 @@ class _MotorEco implements MotorTraducao {
     enviados.add(texto);
     return 'pt: $texto';
   }
-
-  @override
-  Future<void> fechar() async {}
 }

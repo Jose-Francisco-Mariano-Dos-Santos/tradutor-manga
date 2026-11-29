@@ -5,6 +5,7 @@ import '../nucleo/motor.dart';
 import '../nucleo/texto.dart';
 import '../servicos/arquivos.dart';
 import '../servicos/processador.dart';
+import '../servicos/traducao/motor.dart';
 import 'config.dart';
 import 'leitor.dart';
 
@@ -142,6 +143,10 @@ class _NovoCapitulo extends StatefulWidget {
 class _NovoCapituloState extends State<_NovoCapitulo> {
   late String de = widget.inicial.origem, para = widget.inicial.destino;
   late String estilo = widget.inicial.estilo, sfx = widget.inicial.sfx;
+  // motor desligado depois do último capítulo: volta ao padrão
+  late String tradutor = widget.inicial.tradutor == 'mlkit' || processador.prefs.cadeia.contains(widget.inicial.tradutor)
+      ? widget.inicial.tradutor
+      : '';
   String ordemPaginas = 'auto';
   final nome = TextEditingController();
 
@@ -168,6 +173,11 @@ class _NovoCapituloState extends State<_NovoCapitulo> {
           const SizedBox(height: 16),
           _campo('Idioma original', de, {for (final e in idiomas.entries) e.key: e.value.nome}, (v) => de = v),
           _campo('Traduzir para', para, destinos, (v) => para = v),
+          _campo('Tradutor', tradutor, {
+            '': 'Padrão (${nomeMotor(processador.prefs.padrao)})',
+            for (final id in processador.prefs.cadeia) id: nomeMotor(id),
+            'mlkit': infoMlKit.nome,
+          }, (v) => tradutor = v),
           _campo('Estilo das letras', estilo, estilos, (v) => estilo = v),
           _campo('Onomatopeias e texto no desenho', sfx, modosSfx, (v) => sfx = v),
           _campo('Ordem das páginas (imagens soltas)', ordemPaginas, ordensPaginas, (v) => ordemPaginas = v),
@@ -180,7 +190,12 @@ class _NovoCapituloState extends State<_NovoCapitulo> {
             icon: const Icon(Icons.photo_library_outlined),
             label: const Text('Escolher páginas'),
             onPressed: () => Navigator.pop(
-                context, (Config(origem: de, destino: para, estilo: estilo, sfx: sfx), nome.text.trim(), ordemPaginas)),
+                context,
+                (
+                  Config(origem: de, destino: para, estilo: estilo, sfx: sfx, tradutor: tradutor),
+                  nome.text.trim(),
+                  ordemPaginas
+                )),
           ),
         ],
       ),

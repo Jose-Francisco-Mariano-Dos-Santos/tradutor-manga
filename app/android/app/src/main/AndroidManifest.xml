@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- tradutores online (Groq, DeepL, ...) e download dos idiomas do ML Kit -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:label="${nomeApp}"
         android:name="${applicationName}"
