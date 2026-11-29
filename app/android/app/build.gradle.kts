@@ -28,9 +28,21 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
         manifestPlaceholders["nomeApp"] = "Tradutor de Mangá"
-        // só celulares ARM (32/64) e o emulador x86_64: as bibliotecas do ML Kit
-        // vêm para todas as arquiteturas e incham o APK único
-        ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86_64") }
+    }
+
+    // As bibliotecas nativas do ML Kit e de plugins vêm prontas para todas as
+    // arquiteturas; o APK leva só as pedidas no build (--target-platform).
+    // Sem pedido (ex.: flutter build apk): só celulares ARM.
+    packaging {
+        val abiDe = mapOf("android-arm" to "armeabi-v7a", "android-arm64" to "arm64-v8a", "android-x64" to "x86_64")
+        val pedidas = (project.findProperty("target-platform") as String?)
+            ?.split(",")?.mapNotNull { abiDe[it.trim()] }?.takeIf { it.isNotEmpty() }
+            ?: listOf("armeabi-v7a", "arm64-v8a")
+        jniLibs {
+            for (abi in listOf("armeabi-v7a", "arm64-v8a", "x86_64", "x86") - pedidas.toSet()) {
+                excludes += "lib/$abi/**"
+            }
+        }
     }
 
     buildTypes {
