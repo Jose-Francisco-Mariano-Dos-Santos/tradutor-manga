@@ -1,10 +1,12 @@
 // Peças falsas para testar a esteira sem celular (sem ML Kit, OpenCV nem GPU).
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:tradutor_manga/dados/preferencias.dart';
+import 'package:tradutor_manga/nucleo/letra.dart';
 import 'package:tradutor_manga/nucleo/modelos.dart';
 import 'package:tradutor_manga/nucleo/motor.dart';
 import 'package:tradutor_manga/servicos/processador.dart';
@@ -35,13 +37,28 @@ class TrilhaFalsa implements Trilha {
   Duration atraso;
   TrilhaFalsa([this.atraso = Duration.zero]);
 
+  /// Letra informada em cada abertura (dica do capítulo) e pedidos de faixas novas.
+  final letras = <double?>[];
+  final refaixas = <double>[];
+
   @override
-  Future<Aberta> abrir(int pag, String caminho, bool precisaOcr) async {
+  Future<Aberta> abrir(int pag, String caminho, bool precisaOcr, {double? letra, double alvo = 24}) async {
     await Future<void>.delayed(atraso);
     if (!File(caminho).existsSync()) throw const FileSystemException('sumiu');
     abertas.add(pag);
     ordem.add(caminho.split('/').last.split('.').first);
-    return Aberta(largura, 1200, precisaOcr ? [FaixaOcr(0, 1, 1, 1, Uint8List(4))] : []);
+    letras.add(letra);
+    return Aberta(largura, 1200, precisaOcr ? _faixa(letra, alvo) : []);
+  }
+
+  List<FaixaOcr> _faixa(double? letra, double alvo) =>
+      [FaixaOcr(0, escalaOcr(largura, letra, alvo, larguraMax: larguraOcr), 1, 1, Uint8List(4))];
+
+  @override
+  Future<List<FaixaOcr>> faixas(int pag, double? letra, double alvo) async {
+    final f = _faixa(letra, alvo);
+    refaixas.add(f.first.escala);
+    return f;
   }
 
   @override
@@ -73,11 +90,15 @@ class OcrFalso implements Ocr {
   int leituras = 0;
   Object? erro;
   List<Linha> linhas = [Linha(10, 10, 200, 40, '안녕하세요')];
+
+  /// Se definido, a leitura depende da escala da faixa (letra pequena/ampliada).
+  List<Linha> Function(double escala)? porEscala;
   @override
   Future<List<Linha>> ler(Aberta pagina) async {
     leituras++;
     if (erro != null) throw erro!;
-    return linhas;
+    final f = porEscala;
+    return f != null && pagina.faixas.isNotEmpty ? f(pagina.faixas.first.escala) : linhas;
   }
 
   /// Chamado ao fechar o OCR (fim do capítulo): permite agir nessa janela.
@@ -118,9 +139,13 @@ class MotorFalso extends MotorTraducao {
   final mapa = <String, String>{'안녕하세요': 'Olá'};
   int chamadas = 0;
   Object? erro;
+
+  /// Segura a tradução até completar (simula a espera da rede).
+  Completer<void>? trava;
   @override
   Future<String> traduzir(String texto) async {
     chamadas++;
+    if (trava != null) await trava!.future;
     if (erro != null) throw erro!;
     return mapa[texto] ?? 'tradução de $texto';
   }

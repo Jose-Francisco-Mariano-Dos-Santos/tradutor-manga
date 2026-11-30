@@ -1,16 +1,10 @@
-# Fase 8 — Logo e visual (checklist) — implementada (app 2.0.0)
+# Fase 9 — Imagem ruim, balão cortado, velocidade (checklist)
 
-- [x] `scripts/gerar_icone.py` — livro com 3 folhas (あ 한 中), adaptável + PNGs + monocromático
-- [x] `ui/logo.dart` — folhas passando, fecha em "A"; abertura, biblioteca vazia, Sobre
-- [x] `dados/aparencia.dart` + `ui/tema.dart` — presets e personalização (destaque, fundo, cantos, texto)
-- [x] `ui/aparencia.dart` — tela de temas com pré-visualização
-- [x] Trocar cores fixas por cores do tema em todas as telas
-- [x] Biblioteca em grade e lista (lembrada), selos de estado, progresso na capa
-- [x] Navegação embaixo (Biblioteca, Favoritos, Perfil, Ajustes); menu ⋮ enxuto
-- [x] "Novo capítulo" em passos; biblioteca vazia com ações
-- [x] Leitor: tela cheia ao tocar, "página X de Y"; Ajustes em seções
-- [x] `test/aparencia_test.dart` (contraste AA dos presets) + testes atuais passando
-- [x] testar.sh, release (R8), integração no app de teste (4/4), docs, commit + tag v2.0.0
+- [x] 9e.1 tempo por etapa (`Processador.etapas`, impresso no teste de integração)
+- [x] 9e.2 2 páginas por trilha (OCR/rede de uma enquanto a outra usa o isolate)
+- [x] 9a escala do OCR pela letra (`nucleo/letra.dart`), releitura ampliada, dica por capítulo
+- [ ] 9b repescagem (regiões suspeitas, realce, mosaico)
+- [ ] 9c emenda entre páginas (app), depois script
+- [ ] 9e.3/9e.4 conforme a medição no aparelho
+- [ ] medir no moto g75 (app de teste), testar.sh, release, docs, tag v2.1.0
 
-# Fase 7 — Compartilhar por pacote e link na Wi-Fi — concluída (app 1.9.0)
-Itens em `implementation_plan.md` (fase 7). Pendente: QR com a câmera e dois aparelhos de verdade.

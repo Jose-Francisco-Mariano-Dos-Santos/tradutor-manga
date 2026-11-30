@@ -1,5 +1,6 @@
 // Esteira inteira com peças falsas: estados das páginas, falhas, cache de
 // OCR, prioridade e apagar no meio.
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -36,6 +37,22 @@ void main() {
     }
     // estado gravado em disco e recarregável
     expect(Capitulo(cap.dir).paginas, cap.paginas);
+    amb.apagar();
+  });
+
+  test('REGRESSÃO (9e): com 1 trilha, a página seguinte é lida enquanto a anterior espera a tradução', () async {
+    final (p, amb, cap) = await preparar(paginas: 3, trilhas: 1);
+    amb.motor.trava = Completer<void>();
+    p.enfileirar(cap);
+    // sem a esteira de 2 páginas por trilha, a 2ª leitura só começava depois da tradução da 1ª
+    for (var i = 0; i < 200 && amb.ocr.leituras < 2; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(amb.ocr.leituras, 2);
+    amb.motor.trava!.complete();
+    await p.ocioso();
+    expect(cap.paginas.values.toSet(), {'ok'});
+    expect(p.etapas.keys, containsAll(['abrir', 'ocr', 'analisar', 'traduzir', 'compor']));
     amb.apagar();
   });
 
@@ -184,9 +201,10 @@ void main() {
           const Config(origem: 'zh-tw', destino: 'pt', tradutor: 'groq')))!;
       p.enfileirar(cap);
       await p.ocioso();
+      final antes = amb.ocr.leituras; // letra de 20 px: 1ª leitura já relê ampliada (fase 9a)
       p.mudarIdioma(cap, 'ja');
       await p.ocioso();
-      expect(amb.ocr.leituras, 2); // OCR salvo (feito em chinês) descartado
+      expect(amb.ocr.leituras, antes + 1); // OCR salvo (feito em chinês) descartado; abre já na escala certa
       expect(cap.cfg.origem, 'ja');
       expect(cap.cfg.tradutor, 'groq'); // o resto da configuração fica
       expect(cap.alerta, isEmpty);

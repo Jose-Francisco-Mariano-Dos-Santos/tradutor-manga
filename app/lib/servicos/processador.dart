@@ -19,6 +19,7 @@ import '../dados/indice.dart';
 import '../dados/pacote.dart';
 import '../dados/perfil.dart';
 import '../dados/preferencias.dart';
+import '../nucleo/letra.dart';
 import '../nucleo/modelos.dart';
 import '../nucleo/motor.dart';
 import '../nucleo/texto.dart';
@@ -29,9 +30,14 @@ import 'render.dart';
 import 'trabalhador.dart';
 import 'tradutor.dart';
 
-/// Uma trilha de trabalho (um isolate): processa uma página por vez.
+/// Uma trilha de trabalho (um isolate): um comando por vez, várias páginas abertas.
 abstract class Trilha {
-  Future<Aberta> abrir(int pag, String caminho, bool precisaOcr);
+  /// [letra]: altura típica da letra (px na original), se conhecida; [alvo]:
+  /// altura que o OCR precisa ([alvoLetra]).
+  Future<Aberta> abrir(int pag, String caminho, bool precisaOcr, {double? letra, double alvo = 24});
+
+  /// Faixas do OCR de novo, em outra escala, da página já aberta.
+  Future<List<FaixaOcr>> faixas(int pag, double? letra, double alvo);
   Future<(List<String>, List<String>, bool)> analisar(int pag, List<Linha> linhas, Config cfg);
   Future<List<Desenho>> finalizar(int pag, Map<String, String> traducoes);
   Future<List<String>> compor(int pag, List<Camada> camadas, String pasta, String chave, int qualidade);
@@ -116,6 +122,26 @@ class Processador extends ChangeNotifier {
   var _seqPag = 0;
   Future<void>? _rodando;
   final tempos = <int>[]; // ms por página (para mostrar a velocidade)
+
+  /// ms por etapa (abrir, ocr, analisar, traduzir, finalizar, desenhar, compor),
+  /// últimas 50 páginas: mostra onde o tempo vai (teste de integração).
+  final etapas = <String, List<int>>{};
+
+  /// Páginas em andamento ao mesmo tempo em cada trilha.
+  static const paginasPorTrilha = 2;
+
+  void _medir(String etapa, Stopwatch sw) {
+    final l = etapas.putIfAbsent(etapa, () => []);
+    l.add(sw.elapsedMilliseconds);
+    if (l.length > 50) l.removeAt(0);
+    sw.reset();
+  }
+
+  /// Média por etapa, ex.: "ocr 420 ms · analisar 900 ms".
+  String resumoEtapas() => [
+        for (final e in etapas.entries)
+          if (e.value.isNotEmpty) '${e.key} ${e.value.reduce((a, b) => a + b) ~/ e.value.length} ms'
+      ].join(' · ');
 
   int get paralelo => _trilhas.length;
 
@@ -311,8 +337,11 @@ class Processador extends ChangeNotifier {
     }
     final trad = ambiente.criarTradutor(c.cfg.origem, c.cfg.destino, cacheTrad, online);
     try {
+      // [paginasPorTrilha] páginas por trilha: enquanto uma espera o OCR (nativo)
+      // ou a tradução (rede), a outra usa o isolate. Nenhum isolate a mais.
       await Future.wait([
         for (final t in _trilhas)
+          for (var j = 0; j < paginasPorTrilha; j++)
           () async {
             while (!_cancelados.contains(c.nome)) {
               final k = _proxima(c);
@@ -341,15 +370,24 @@ class Processador extends ChangeNotifier {
     var aberta = false;
     var etapa = 'falha_ocr'; // estado se algo der errado antes da tradução
     try {
+      final se = Stopwatch()..start();
       final salvo = c.ocrSalvo(k);
-      final ab = await t.abrir(pag, c.orig(k).path, salvo == null);
+      final alvo = alvoLetra(c.cfg.origem);
+      final ab = await t.abrir(pag, c.orig(k).path, salvo == null, letra: _letra[c.nome], alvo: alvo);
       aberta = true;
+      _medir('abrir', se);
       c.dims[k] = [ab.w, ab.h];
-      final linhas = salvo ?? await ocr.ler(ab);
-      if (salvo == null) c.salvarOcr(k, linhas);
+      var linhas = salvo ?? await ocr.ler(ab);
+      if (salvo == null) {
+        linhas = await _ampliarSePreciso(t, pag, c, ab, linhas, ocr, alvo);
+        c.salvarOcr(k, linhas);
+        _medir('ocr', se);
+      }
       _conferirLeitura(c, k, ab.w, linhas);
       etapa = 'falha_traducao';
+      se.reset();
       final (falas, arte, semTexto) = await t.analisar(pag, linhas, c.cfg);
+      _medir('analisar', se);
       var falhouTraducao = false;
       final textos = {...falas, ...arte};
       var trads = <String, String>{};
@@ -365,10 +403,15 @@ class Processador extends ChangeNotifier {
           falhouTraducao = true;
         }
         if (trads.values.where((v) => v.isEmpty).length > textos.length / 2) falhouTraducao = true;
+        _medir('traduzir', se);
       }
+      se.reset();
       final desenhos = await t.finalizar(pag, trads);
+      _medir('finalizar', se);
       final camadas = await ambiente.desenhar(desenhos);
+      _medir('desenhar', se);
       final nomes = await t.compor(pag, camadas, c.dir.path, k, 90);
+      _medir('compor', se);
       aberta = false;
       c.tiles[k] = nomes.length;
       c.versao[k] = (c.versao[k] ?? 0) + 1;
@@ -392,6 +435,24 @@ class Processador extends ChangeNotifier {
         c.versao[k] = (c.versao[k] ?? 0) + 1;
       } catch (_) {}
     }
+  }
+
+  /// Altura típica da letra por capítulo (px na original), da última leitura:
+  /// as páginas seguintes já abrem na escala certa (sem ler duas vezes).
+  final _letra = <String, double>{};
+
+  /// Letra pequena demais para o OCR na escala usada: lê de novo ampliado e
+  /// fica com a leitura que tiver mais texto plausível.
+  Future<List<Linha>> _ampliarSePreciso(
+      Trilha t, int pag, Capitulo c, Aberta ab, List<Linha> linhas, Ocr ocr, double alvo) async {
+    final letra = letraDaLeitura(linhas);
+    if (letra == null) return linhas;
+    _letra[c.nome] = letra;
+    final usada = ab.faixas.isEmpty ? 1.0 : ab.faixas.first.escala;
+    if (escalaOcr(ab.w, letra, alvo, larguraMax: larguraOcr) <= usada * 1.15) return linhas;
+    final outra = await ocr.ler(Aberta(ab.w, ab.h, await t.faixas(pag, letra, alvo)));
+    final idioma = c.cfg.origem;
+    return pontosLeitura(outra, idioma) > pontosLeitura(linhas, idioma) ? outra : linhas;
   }
 
   /// Abaixo disto (largura da página) as letras ficam pequenas demais para o OCR.

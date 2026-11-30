@@ -12,6 +12,7 @@ import 'package:opencv_core/opencv.dart' as cv;
 import '../nucleo/dicionario.dart';
 import '../nucleo/fonte.dart';
 import '../nucleo/imagem.dart';
+import '../nucleo/letra.dart';
 import '../nucleo/mascara.dart';
 import '../nucleo/modelos.dart';
 import '../nucleo/motor.dart';
@@ -40,7 +41,7 @@ class Aberta {
   Aberta(this.w, this.h, this.faixas);
 }
 
-/// Cliente de um isolate de trabalho (uma página por vez).
+/// Cliente de um isolate de trabalho (cada comando é de uma página; várias abertas ao mesmo tempo).
 class Trabalhador implements Trilha {
   final SendPort _envio;
   final ReceivePort _resp;
@@ -79,14 +80,21 @@ class Trabalhador implements Trilha {
 
   /// Decodifica a página e (se precisar de OCR) prepara as faixas em RGBA.
   @override
-  Future<Aberta> abrir(int pag, String caminho, bool precisaOcr) async {
-    final r = await _pedir<List>('abrir', [pag, caminho, precisaOcr]);
-    return Aberta(r[0] as int, r[1] as int, [
-      for (final f in r[2] as List)
-        FaixaOcr(f[0] as int, f[1] as double, f[2] as int, f[3] as int,
-            (f[4] as TransferableTypedData).materialize().asUint8List())
-    ]);
+  Future<Aberta> abrir(int pag, String caminho, bool precisaOcr, {double? letra, double alvo = 24}) async {
+    final r = await _pedir<List>('abrir', [pag, caminho, precisaOcr, letra, alvo]);
+    return Aberta(r[0] as int, r[1] as int, _faixasDe(r[2] as List));
   }
+
+  /// Faixas de novo, em outra escala (letra pequena: amplia), da página já aberta.
+  @override
+  Future<List<FaixaOcr>> faixas(int pag, double? letra, double alvo) async =>
+      _faixasDe(await _pedir<List>('faixas', [pag, letra, alvo]));
+
+  static List<FaixaOcr> _faixasDe(List l) => [
+        for (final f in l)
+          FaixaOcr(f[0] as int, f[1] as double, f[2] as int, f[3] as int,
+              (f[4] as TransferableTypedData).materialize().asUint8List())
+      ];
 
   /// Agrupa e monta os originais. Devolve (falas, frases de arte) a traduzir.
   @override
@@ -169,7 +177,8 @@ Future<void> _principal((SendPort, TransferableTypedData) ini) async {
     final (int id, String cmd, List<Object?> a) = m as (int, String, List<Object?>);
     try {
       final valor = switch (cmd) {
-        'abrir' => _abrir(paginas, a[0] as int, a[1] as String, a[2] as bool),
+        'abrir' => _abrir(paginas, a[0] as int, a[1] as String, a[2] as bool, a[3] as double?, a[4] as double),
+        'faixas' => _faixas(paginas[a[0] as int]!.img, a[1] as double?, a[2] as double),
         'analisar' => _analisar(paginas[a[0] as int]!, a[1] as List, a[2] as Map, dicionarios),
         'dicionario' => dicionarios[a[0] as String] =
             Dicionario((a[1] as TransferableTypedData).materialize().asUint8List()),
@@ -188,27 +197,32 @@ Future<void> _principal((SendPort, TransferableTypedData) ini) async {
   }
 }
 
-List<Object?> _abrir(Map<int, _Pagina> paginas, int pag, String caminho, bool precisaOcr) {
+List<Object?> _abrir(Map<int, _Pagina> paginas, int pag, String caminho, bool precisaOcr, double? letra, double alvo) {
   final img = decodificar(File(caminho).readAsBytesSync());
   paginas[pag] = _Pagina(img);
+  return [img.w, img.h, precisaOcr ? _faixas(img, letra, alvo) : const []];
+}
+
+/// Faixas com conteúdo, em RGBA, na escala do OCR ([escalaOcr]: reduz página
+/// larga, amplia letra miúda com bicúbica).
+List<Object?> _faixas(Img img, double? letra, double alvoPx) {
+  final escala = escalaOcr(img.w, letra, alvoPx, larguraMax: larguraOcr);
   final faixas = <List<Object?>>[];
-  if (precisaOcr) {
-    final escala = math.min(1.0, larguraOcr / img.w);
-    for (final (a, b) in faixasDeConteudo(img, (alturaFaixaOcr / escala).floor())) {
-      final rec = cv.Mat.zeros(b - a, img.w, cv.MatType.CV_8UC3);
-      rec.data.setRange(0, (b - a) * img.w * 3, img.px, a * img.w * 3);
-      var alvo = rec;
-      if (escala < 1.0) {
-        alvo = cv.resize(rec, ((img.w * escala).round(), ((b - a) * escala).round()), interpolation: cv.INTER_AREA);
-      }
-      final rgba = cv.cvtColor(alvo, cv.COLOR_RGB2RGBA);
-      faixas.add([a, escala, rgba.cols, rgba.rows, TransferableTypedData.fromList([Uint8List.fromList(rgba.data)])]);
-      for (final m in {rec, alvo, rgba}) {
-        m.dispose();
-      }
+  for (final (a, b) in faixasDeConteudo(img, (alturaFaixaOcr / escala).floor())) {
+    final rec = cv.Mat.zeros(b - a, img.w, cv.MatType.CV_8UC3);
+    rec.data.setRange(0, (b - a) * img.w * 3, img.px, a * img.w * 3);
+    var alvo = rec;
+    if (escala != 1.0) {
+      alvo = cv.resize(rec, ((img.w * escala).round(), ((b - a) * escala).round()),
+          interpolation: escala < 1.0 ? cv.INTER_AREA : cv.INTER_CUBIC);
+    }
+    final rgba = cv.cvtColor(alvo, cv.COLOR_RGB2RGBA);
+    faixas.add([a, escala, rgba.cols, rgba.rows, TransferableTypedData.fromList([Uint8List.fromList(rgba.data)])]);
+    for (final m in {rec, alvo, rgba}) {
+      m.dispose();
     }
   }
-  return [img.w, img.h, faixas];
+  return faixas;
 }
 
 List<Object?> _analisar(_Pagina p, List linhas, Map cfg, Map<String, Dicionario> dics) {

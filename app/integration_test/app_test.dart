@@ -100,6 +100,7 @@ void main() {
         await processador.ocioso().timeout(const Duration(minutes: 8));
         print('RODADA $rodada: ${cap.paginas.length} páginas em ${sw.elapsedMilliseconds} ms; '
             'latência por página ${processador.tempos} ms; paralelo=${processador.paralelo}');
+        print('ETAPAS ${processador.resumoEtapas()}');
         print('ESTADOS ${cap.paginas} AVISO ${processador.aviso}');
       }
       for (final k in cap.chaves) {

@@ -287,6 +287,98 @@ abertura do Android 12 (o sistema só aceita vetor animado; fica a animação de
 
 ---
 
+## Fase 9 — Ler imagem ruim e balão cortado entre páginas — 📝 PROPOSTA (revisada, aguardando aprovação)
+
+### Diagnóstico (conferido no código)
+- **App:** `trabalhador._abrir` só **reduz** a página (máx. `larguraOcr` = 1600 px, `INTER_AREA`); nunca
+  amplia. Pela documentação do ML Kit, a letra precisa de **≥ 16 px (latino)** e **≥ 24 px (coreano,
+  japonês, chinês)**, e acima de 24 px não melhora nada. Não há repescagem no app (ideia anotada na fase 2).
+- **Script:** já tem repescagem (`regioes_suspeitas` + `realcar_recorte`: texto vira preto no branco pela
+  distância à cor do fundo + ampliação 2–3x). Medido no script: leitura média **64% → 77%**, texto colorido
+  **0% → ~85%**; "nitidez" piorava retícula e foi descartada. É o caminho comprovado; o app vai copiar.
+- **Balão cortado:** cada página é lida, traduzida e desenhada sozinha (no app, trilhas em paralelo; no
+  script, uma por vez em `motor.processar(img)`). As metades vão ao tradutor como duas frases soltas.
+- Capítulos já lidos têm a leitura salva em `ocr/k.json`: só melhoram com "Refazer" (de propósito, para
+  não gastar de novo).
+
+### 9a — Ampliar antes do OCR, só quando a letra é pequena
+- `[NEW] nucleo/letra.dart` (puro, testável no host) — estima a altura típica da letra (traços escuros
+  sobre fundo liso, na grade reduzida).
+- `[MODIFY] servicos/trabalhador.dart` — a escala do OCR passa a vir da letra: o fator leva a letra
+  estimada a ~24 px (CJK) / ~18 px (latino), **no máximo 2x**, e nunca reduz abaixo disso. A largura de
+  1600 px continua como teto. `faixasDeConteudo` já recebe a altura pela escala e `ocr.dart` já divide as
+  caixas pela escala, então funciona com escala > 1 sem mudar o resto.
+- **Custo:** ampliar 2x = 4x pixels → o ML Kit fica ~2–4x mais lento **naquela página**. Por isso a
+  decisão é pela letra, não pela largura: webtoon de 720–800 px com letra normal não é ampliado.
+
+### 9b — Repescagem no app (o que a 1ª leitura perdeu ou leu como lixo)
+- `[NEW] nucleo/repescagem.dart` — porta de `regioes_suspeitas`, `realcar_recorte`, `leitura_suspeita`
+  e da comparação `_pontos` (usa o `textoPlausivel` que já existe em `nucleo/texto.dart`).
+- `[MODIFY] servicos/trabalhador.dart` — comando `repescar`: monta os recortes realçados **num mosaico só**
+  (uma chamada do ML Kit por página em vez de uma por recorte), devolve as posições para desfazer.
+- `[MODIFY] servicos/ocr.dart` / `processador.dart` — 2ª passada só no mosaico; teto de 12 recortes e de
+  altura do mosaico; resultado vai junto para `ocr/k.json`.
+- Testes no host: regiões achadas e realce numa página sintética (letra pequena, colorida, branco no
+  preto); esteira com um `OcrFalso` que só "lê" letra grande → a fala só aparece com a repescagem
+  (regressão que falha sem ela). A leitura real fica para o teste de integração no app de teste.
+
+### 9c — Balão dividido entre duas páginas (emenda)
+- `[NEW] nucleo/emenda.dart` (puro): há emenda entre k e a seguinte (ordem de `Capitulo.chaves`) quando
+  as linhas/balão encostam na borda de baixo de k **e** na de cima da seguinte, com sobreposição horizontal
+  (as duas páginas na mesma largura antes de comparar). A decisão sai só das duas faixas da borda, então
+  dá o mesmo resultado olhando de qualquer uma das páginas.
+  1. **Leitura:** OCR da faixa costurada (fim de k + começo da seguinte, altura = linhas da borda + margem,
+     não um valor fixo), para ler inteira a linha partida ao meio.
+  2. **Tradução:** as duas metades viram **uma fala só**; a tradução é repartida em limite de palavra,
+     proporcional ao espaço de cada metade, e cada página desenha a sua parte.
+- `[MODIFY] servicos/processador.dart` — **sem uma trilha esperar a outra** (com 1 trilha isso travaria):
+  a emenda de um par é um `Future` compartilhado no Processador; a 1ª página do par que chegar lê a faixa
+  costurada (os dois `orig/` estão no disco) e traduz; a outra só aguarda esse `Future`. Páginas sem
+  emenda não esperam nada. Primeira/última página e página com idioma trocado ficam fora.
+- Script Python (`traduzir` e site): `motor.processar` ganha a página seguinte como opcional (olha a
+  borda dela antes de traduzir); o laço já vai em ordem.
+- Subir `Tradutor.versaoCache`. Teste: par sintético com balão cortado (as duas metades viram uma fala;
+  com 1 trilha não trava).
+
+### 9d — Hardware (GPU/NPU): o que dá e o que não dá
+- **ML Kit** escolhe sozinho como roda o modelo; não há opção para forçar GPU/NPU. O que é nosso (ampliar,
+  realçar, máscaras, inpaint) já roda em OpenCV nativo no isolate, e o texto já é desenhado na GPU
+  (`render.dart`). Ampliar uma faixa com OpenCV leva poucos ms: a GPU não compensa aí.
+- **Opcional, só se 9a+9b não bastarem nas páginas reais:** modelo pequeno de super-resolução para
+  desenho (estilo Real-ESRGAN anime/waifu2x, poucos MB em TFLite/LiteRT) com **delegate de GPU**, só nos
+  recortes da repescagem e só se o aparelho tiver GPU compatível (senão fica o bicúbico). NNAPI (caminho
+  da NPU) foi descontinuado no Android 15 → não usar. Custa APK maior e risco no R8; decidir medindo.
+- **PC (script/site):** EasyOCR já usa CUDA com placa NVIDIA; repescagem já existe. Só a 9c muda.
+
+### 9e — Mais velocidade (medido no PC em 2026-11-29, página sintética 800×3000)
+Hoje: análise da imagem 431 ms, dos quais `agrupar` 355 ms → `detectarBalao` 48 tentativas para 12 balões
+(inundar 130 ms, preencherBuracos 57, furosEspalhados 48, distCor 41); PatchMatch 69–208 ms por trecho.
+No celular, multiplicar por ~3–4. Cada trilha fica **parada** esperando a tradução online (0,5–2 s de rede
+por página) antes de começar a próxima.
+1. **Medir no aparelho primeiro:** tempo por etapa (abrir, OCR, análise, tradução, desenho, JPEG) em
+   `processador.dart`, impresso pelo teste de integração. Sem isso, otimizar é chute.
+2. **Esteira sem espera da rede:** cada trilha aceita 2 páginas em andamento (o isolate já guarda várias
+   páginas por id); enquanto uma espera a tradução, a outra faz OCR/análise. Nenhum isolate a mais (memória
+   igual). Ganho esperado: o tempo da rede some quase todo com tradutor online.
+3. **`detectarBalao` mais barato:** guardar a inundação entre as tolerâncias (48→22→11 refaz a mesma
+   janela) e descartar cedo a tentativa que vazou para a página toda; meta −40% no `agrupar`, com
+   `pipeline_test.dart` e a página sintética do Python como trava de qualidade.
+4. **PatchMatch em meia resolução** nos trechos grandes (onomatopeia) e refinamento só na borda; só entra
+   se a medição no aparelho mostrar que pesa.
+5. **Recortes da repescagem (9b) e faixa da emenda (9c)** reaproveitam a página já decodificada no isolate
+   (nada de abrir o arquivo de novo).
+
+### Velocidade (para não sentir demora)
+- Medir no moto g75 pelo teste de integração (`processador.tempos`, já impresso em `app_test.dart`);
+  `tool/perfil.dart` só mede a análise no PC, não o ML Kit. Meta: < +20% no tempo médio por página.
+- 9a só amplia página de letra miúda; 9b só os trechos suspeitos, numa chamada; 9c só no par com corte.
+
+**Ordem:** 9e.1 (medir) → 9e.2 (esteira) → 9a → 9b → 9c (app) → 9c (script) → 9e.3/9e.4 conforme a
+medição → decidir 9d. Versão 2.1.0. Arquivos novos entram na
+árvore do CLAUDE.md (o `conferir_arvore.sh` cobra).
+
+---
+
 ## Decisões (2026-11-29)
 1. Sincronia: pacote + link na Wi-Fi (curl/navegador/app); Magic Wormhole pela internet como 7b.
 2. Reconstrução: só algoritmos no aparelho (PatchMatch + borrão guiado), sem modelo de IA.
