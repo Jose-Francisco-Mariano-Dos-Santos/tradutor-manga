@@ -391,6 +391,72 @@ medição → decidir 9d. Versão 2.1.0. Arquivos novos entram na
 
 ---
 
+## Fase 10 — Perfil com obras, conquistas, gráficos e ranking — 📝 PROPOSTA (aguardando aprovação)
+
+Pedido (2026-11-29): perfil "semelhante ao Nexus Toons": obras com capa, conquistas, estatísticas com
+gráficos e um ranking global para competir.
+
+**O que já existe:** `dados/perfil.dart` grava eventos (`lido` a 90% do capítulo, `traduzido`, `favoritado`,
+`compartilhado`, com data e páginas) e `ui/perfil.dart` mostra só números por faixa (hoje/7/30/365/tudo).
+
+### 10a — Tudo no aparelho (nada sai do celular)
+- **Obra = pasta** (série) ou o capítulo solto. Evento ganha o `id` do capítulo (hoje só o nome: renomear
+  quebrava a conta) e a obra é achada pelo índice na hora de mostrar.
+- **Minhas obras** (ranking pessoal): grade com a capa (`capaDaPasta` / 1ª página), páginas lidas e
+  capítulos; ordem por mais lidas, mais traduzidas ou mais recentes. Tocar abre a obra na biblioteca.
+- **Histórico**: últimos capítulos lidos com miniatura e "continuar lendo" (página onde parou).
+- **Gráficos** (desenhados com `CustomPainter` e cores do tema — sem biblioteca nova, passa no teste de
+  contraste): páginas lidas e traduzidas por dia (barras, 7/30 dias), por mês (1 ano), idiomas de origem
+  (rosca), horário em que mais lê (24 barras).
+- **Níveis e XP**: XP = páginas lidas + 2× páginas traduzidas + bônus de conquista; nível com nome
+  (Novato → Leitor → Tradutor → Mestre …) e barra de progresso no topo do perfil.
+- **Conquistas** (medalhas com ícone, bloqueadas em cinza com o que falta): 1º capítulo, 100/1.000/10.000
+  páginas lidas, 7 e 30 dias seguidos lendo, 1º capítulo traduzido, 3 idiomas diferentes, 10 favoritos,
+  1º compartilhamento, madrugador/coruja, maratona (50 páginas num dia). Aviso discreto ao ganhar.
+- **Sequência**: dias seguidos lendo (como os apps de leitura).
+- `[MODIFY] dados/perfil.dart` (id do capítulo, `Estatisticas`: por dia/mês/hora/idioma/obra, sequência,
+  XP/nível) · `[NEW] dados/conquistas.dart` (lista e regras, puro) · `[MODIFY] ui/perfil.dart` (abas:
+  Visão geral · Obras · Conquistas · Ranking) · `[NEW] ui/graficos.dart` · testes com relógio falso.
+
+### 10b — Ranking global (competição) — **[DECIDIR] precisa de servidor**
+Sem servidor não existe ranking entre pessoas que não se conhecem. O mínimo:
+- Placar por XP da semana/mês/sempre; cada pessoa entra só se **ligar** (apelido + avatar; nunca nomes de
+  capítulos, obras ou imagens). Sair apaga os dados de lá.
+- Opções de servidor (gratuitos no começo, precisam de conta **sua**):
+  1. **Firebase** (Firestore + login anônimo do Google): mais simples no Flutter; plano grátis cobre
+     milhares de usuários.
+  2. **Supabase** (Postgres + login anônimo): parecido, código aberto.
+- **Trapaça:** o app conta o próprio XP, então dá para forjar. Mitigação básica: teto de XP por dia,
+  Play Integrity/App Check e regras no servidor; ranking "sério" de verdade exigiria o servidor validar
+  as páginas — não dá com tradução no aparelho. Fica como competição amigável.
+- Antes de fazer: você cria o projeto no Firebase/Supabase; eu escrevo regras, telas e testes.
+
+## Fase 7b — Capítulos pela internet com código curto (Magic Wormhole) — 📝 PROPOSTA (aguardando aprovação)
+
+Escolhido (2026-11-29): código curto tipo `7-guitarra-oceano`.
+- Protocolo **Magic Wormhole** (criptografia ponta a ponta com PAKE: o código curto vira uma chave forte;
+  servidores públicos só repassam bytes cifrados; sem conta). As duas pessoas com o app aberto ao mesmo
+  tempo. Interopera com o programa `wormhole` no PC (`wormhole receive 7-guitarra-oceano`).
+- Implementação: **wormhole-william** (Go, mantida) compilada com `gomobile bind` em uma `.aar` para o
+  Android; ponte Kotlin no canal `tradutor/wormhole` (enviar arquivo, receber, progresso, cancelar).
+  Go já está instalado; falta o `gomobile` e conferir o NDK. APK +~6–10 MB (só arm64/arm).
+- Enviar: escolher capítulos/pasta → gera o pacote (`exportarPacote`/`exportarZipPacotes`, já existem) →
+  mostra o código grande + "copiar" + compartilhar texto (WhatsApp) → progresso.
+- Receber: menu "Receber pela internet" → digitar o código (com sugestão das palavras) → progresso →
+  `importarPacote` (mesmo id: o mais recente vence, como na Wi-Fi).
+- Servidores padrão: `relay.magic-wormhole.io` (mailbox) e `transit.magic-wormhole.io` (retransmissão);
+  configurável em Ajustes para quem quiser um próprio.
+- `[NEW] app/android/wormhole/` (código Go + script de build da .aar, versionado) · `[NEW]
+  scripts/gerar_wormhole.sh` · `[MODIFY] MainActivity.kt` (canal) · `[NEW] servicos/compartilhar/wormhole.dart`
+  · `[MODIFY] ui/compartilhar.dart` (Enviar/Receber pela internet) · `scripts/conferir_apk.sh` (confere a
+  biblioteca Go no APK) · regras do R8 · testes: canal falso (host) + integração no app de teste enviando
+  e recebendo no mesmo aparelho pelo servidor público.
+- Aviso: compartilhar mangá traduzido envolve direitos autorais; o app só move o que o usuário já tem.
+
+**Ordem sugerida:** 7b → 10a → (10b quando houver servidor). Versões 2.2.0 (7b) e 2.3.0 (10a).
+
+---
+
 ## Decisões (2026-11-29)
 1. Sincronia: pacote + link na Wi-Fi (curl/navegador/app); Magic Wormhole pela internet como 7b.
 2. Reconstrução: só algoritmos no aparelho (PatchMatch + borrão guiado), sem modelo de IA.
