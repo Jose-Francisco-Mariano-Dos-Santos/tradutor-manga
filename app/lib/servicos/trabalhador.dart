@@ -16,6 +16,7 @@ import '../nucleo/letra.dart';
 import '../nucleo/mascara.dart';
 import '../nucleo/modelos.dart';
 import '../nucleo/motor.dart';
+import '../nucleo/repescagem.dart';
 import 'processador.dart' show Trilha;
 
 /// Largura máxima da imagem que vai ao OCR (texto de mangá continua legível).
@@ -33,6 +34,32 @@ class FaixaOcr {
   final int w, h;
   final Uint8List rgba;
   FaixaOcr(this.y0, this.escala, this.w, this.h, this.rgba);
+}
+
+/// Mosaicos (faixas com escala 1: as linhas lidas saem em px do mosaico) e trechos.
+class Repescagem {
+  final List<FaixaOcr> mosaicos;
+  final List<Trecho> trechos;
+  Repescagem(this.mosaicos, this.trechos);
+
+  /// Linhas lidas em cada mosaico -> linhas na página, uma lista por trecho.
+  List<List<Linha>> devolver(List<List<Linha>> lidas) {
+    final res = [for (final _ in trechos) <Linha>[]];
+    for (var m = 0; m < lidas.length; m++) {
+      for (final l in lidas[m]) {
+        final cy = (l.y1 + l.y2) / 2;
+        for (var i = 0; i < trechos.length; i++) {
+          final t = trechos[i];
+          final (x1, y1, x2, y2) = t.caixa;
+          if (t.mosaico != m || cy < t.topo || cy >= t.topo + (y2 - y1) * t.fator) continue;
+          res[i].add(Linha(x1 + (l.x1 - t.esquerda) / t.fator, y1 + (l.y1 - t.topo) / t.fator,
+              x1 + (l.x2 - t.esquerda) / t.fator, y1 + (l.y2 - t.topo) / t.fator, l.texto, l.conf));
+          break;
+        }
+      }
+    }
+    return res;
+  }
 }
 
 class Aberta {
@@ -89,6 +116,22 @@ class Trabalhador implements Trilha {
   @override
   Future<List<FaixaOcr>> faixas(int pag, double? letra, double alvo) async =>
       _faixasDe(await _pedir<List>('faixas', [pag, letra, alvo]));
+
+  /// Trechos suspeitos da página aberta, realçados e ampliados em mosaicos
+  /// (poucas chamadas do OCR). Vazio = nada a reler.
+  @override
+  Future<Repescagem> repescar(int pag, List<Linha> boas, List<Linha> ruins) async {
+    final r = await _pedir<List>('repescar', [
+      pag,
+      [for (final l in boas) l.toJson()],
+      [for (final l in ruins) l.toJson()]
+    ]);
+    return Repescagem(_faixasDe(r[0] as List), [
+      for (final t in r[1] as List)
+        Trecho((t[0] as int, t[1] as int, t[2] as int, t[3] as int), t[4] as int, t[5] as int, t[6] as int,
+            t[7] as double)
+    ]);
+  }
 
   static List<FaixaOcr> _faixasDe(List l) => [
         for (final f in l)
@@ -179,6 +222,7 @@ Future<void> _principal((SendPort, TransferableTypedData) ini) async {
       final valor = switch (cmd) {
         'abrir' => _abrir(paginas, a[0] as int, a[1] as String, a[2] as bool, a[3] as double?, a[4] as double),
         'faixas' => _faixas(paginas[a[0] as int]!.img, a[1] as double?, a[2] as double),
+        'repescar' => _repescar(paginas[a[0] as int]!.img, a[1] as List, a[2] as List),
         'analisar' => _analisar(paginas[a[0] as int]!, a[1] as List, a[2] as Map, dicionarios),
         'dicionario' => dicionarios[a[0] as String] =
             Dicionario((a[1] as TransferableTypedData).materialize().asUint8List()),
@@ -223,6 +267,32 @@ List<Object?> _faixas(Img img, double? letra, double alvoPx) {
     }
   }
   return faixas;
+}
+
+List<Object?> _repescar(Img img, List boas, List ruins) {
+  List<Linha> de(List l) => [for (final j in l) Linha.fromJson(j as Map)];
+  final pedacos = <Pedaco>[];
+  for (final cx in regioesSuspeitas(img, de(boas), de(ruins))) {
+    final (cinza, f) = realcarRecorte(img, cx);
+    final (x1, y1, x2, y2) = cx;
+    final w = x2 - x1, h = y2 - y1;
+    if (f == 1.0) {
+      pedacos.add(Pedaco(cx, cinza, w, h, f));
+      continue;
+    }
+    final m = cv.Mat.zeros(h, w, cv.MatType.CV_8UC1);
+    m.data.setRange(0, w * h, cinza);
+    final nw = (w * f).round(), nh = (h * f).round();
+    final r = cv.resize(m, (nw, nh), interpolation: cv.INTER_LANCZOS4);
+    pedacos.add(Pedaco(cx, Uint8List.fromList(r.data), nw, nh, f));
+    m.dispose();
+    r.dispose();
+  }
+  final (mosaicos, trechos) = montarMosaicos(pedacos);
+  return [
+    [for (final (rgba, w, h) in mosaicos) [0, 1.0, w, h, TransferableTypedData.fromList([rgba])]],
+    [for (final t in trechos) [t.caixa.$1, t.caixa.$2, t.caixa.$3, t.caixa.$4, t.mosaico, t.esquerda, t.topo, t.fator]],
+  ];
 }
 
 List<Object?> _analisar(_Pagina p, List linhas, Map cfg, Map<String, Dicionario> dics) {

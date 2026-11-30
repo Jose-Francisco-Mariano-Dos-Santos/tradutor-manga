@@ -22,6 +22,7 @@ import '../dados/preferencias.dart';
 import '../nucleo/letra.dart';
 import '../nucleo/modelos.dart';
 import '../nucleo/motor.dart';
+import '../nucleo/repescagem.dart';
 import '../nucleo/texto.dart';
 import 'compartilhar/cliente.dart';
 import 'compartilhar/servidor.dart';
@@ -38,6 +39,9 @@ abstract class Trilha {
 
   /// Faixas do OCR de novo, em outra escala, da página já aberta.
   Future<List<FaixaOcr>> faixas(int pag, double? letra, double alvo);
+
+  /// Trechos que a 1ª leitura perdeu ou leu como lixo, realçados e ampliados.
+  Future<Repescagem> repescar(int pag, List<Linha> boas, List<Linha> ruins);
   Future<(List<String>, List<String>, bool)> analisar(int pag, List<Linha> linhas, Config cfg);
   Future<List<Desenho>> finalizar(int pag, Map<String, String> traducoes);
   Future<List<String>> compor(int pag, List<Camada> camadas, String pasta, String chave, int qualidade);
@@ -380,8 +384,10 @@ class Processador extends ChangeNotifier {
       var linhas = salvo ?? await ocr.ler(ab);
       if (salvo == null) {
         linhas = await _ampliarSePreciso(t, pag, c, ab, linhas, ocr, alvo);
-        c.salvarOcr(k, linhas);
         _medir('ocr', se);
+        linhas = await _repescar(t, pag, c, ab, linhas, ocr);
+        _medir('repescar', se);
+        c.salvarOcr(k, linhas);
       }
       _conferirLeitura(c, k, ab.w, linhas);
       etapa = 'falha_traducao';
@@ -453,6 +459,23 @@ class Processador extends ChangeNotifier {
     final outra = await ocr.ler(Aberta(ab.w, ab.h, await t.faixas(pag, letra, alvo)));
     final idioma = c.cfg.origem;
     return pontosLeitura(outra, idioma) > pontosLeitura(linhas, idioma) ? outra : linhas;
+  }
+
+  /// 2ª passada só nos trechos suspeitos (no máx. 12, em mosaicos: poucas
+  /// chamadas do OCR). Falhou? Fica a 1ª leitura.
+  Future<List<Linha>> _repescar(Trilha t, int pag, Capitulo c, Aberta ab, List<Linha> linhas, Ocr ocr) async {
+    final idioma = c.cfg.origem;
+    try {
+      final (boas, ruins) = separarLeituras(linhas, idioma);
+      final r = await t.repescar(pag, boas, ruins);
+      if (r.trechos.isEmpty) return linhas;
+      final lidas = [for (final m in r.mosaicos) await ocr.ler(Aberta(m.w, m.h, [m]))];
+      final novas = juntarReleitura(linhas, [for (final x in r.trechos) x.caixa], r.devolver(lidas), idioma);
+      return identical(novas, linhas) ? linhas : removerDuplicadas(novas);
+    } catch (e) {
+      debugPrint('repescagem: $e');
+      return linhas;
+    }
   }
 
   /// Abaixo disto (largura da página) as letras ficam pequenas demais para o OCR.

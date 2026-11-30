@@ -54,6 +54,15 @@ class TrilhaFalsa implements Trilha {
   List<FaixaOcr> _faixa(double? letra, double alvo) =>
       [FaixaOcr(0, escalaOcr(largura, letra, alvo, larguraMax: larguraOcr), 1, 1, Uint8List(4))];
 
+  /// Resposta da repescagem (padrão: nada a reler) e quantas vezes foi pedida.
+  Repescagem Function(List<Linha> boas, List<Linha> ruins)? aoRepescar;
+  int repescagens = 0;
+  @override
+  Future<Repescagem> repescar(int pag, List<Linha> boas, List<Linha> ruins) async {
+    repescagens++;
+    return aoRepescar?.call(boas, ruins) ?? Repescagem(const [], const []);
+  }
+
   @override
   Future<List<FaixaOcr>> faixas(int pag, double? letra, double alvo) async {
     final f = _faixa(letra, alvo);
@@ -93,10 +102,17 @@ class OcrFalso implements Ocr {
 
   /// Se definido, a leitura depende da escala da faixa (letra pequena/ampliada).
   List<Linha> Function(double escala)? porEscala;
+
+  /// Resposta por faixa (ex.: o mosaico da repescagem); null = segue o padrão.
+  List<Linha>? Function(FaixaOcr faixa)? porFaixa;
   @override
   Future<List<Linha>> ler(Aberta pagina) async {
     leituras++;
     if (erro != null) throw erro!;
+    if (porFaixa != null && pagina.faixas.isNotEmpty) {
+      final r = porFaixa!(pagina.faixas.first);
+      if (r != null) return r;
+    }
     final f = porEscala;
     return f != null && pagina.faixas.isNotEmpty ? f(pagina.faixas.first.escala) : linhas;
   }

@@ -74,6 +74,9 @@ tradutor-manga/
     │   │   ├── diagramador.dart encaixar texto no balão: vaos, larguras, quebrar, tentar, colarCurtas, centrosCandidatos
     │   │   ├── letra.dart       alvoLetra (ML Kit: 24 px CJK, 20 latino), letraDaLeitura, escalaOcr (reduz página
     │   │   │                    larga, amplia letra miúda até 2x), pontosLeitura (comparar duas leituras)
+    │   │   ├── repescagem.dart  reler o que a 1ª leitura perdeu (porta do script): separarLeituras/leituraSuspeita,
+    │   │   │                    regioesSuspeitas (grade de contraste + anel liso), pareceTexto (letras em fila),
+    │   │   │                    realcarRecorte (preto no branco + fator), montarMosaicos (Pedaco → Trecho), juntarReleitura
     │   │   ├── fonte.dart       Medidor: larguras/altura lidas do .ttf (cmap/hmtx/OS2), limpar caracteres
     │   │   ├── texto.dart       idiomas/destinos; escritaProvavel/escritaCombina (idioma trocado); filtrarRuido; limparOcr; montarOriginal; traduzirSfx;
     │   │   │                    pareceFrase; ordemDeLeitura; arrumarTraducao; textoParaTraducao/restaurarTraducao
@@ -82,12 +85,13 @@ tradutor-manga/
     │   ├── servicos/          tudo que depende do aparelho
     │   │   ├── processador.dart esteira: Ambiente/Trilha/Ocr (injetáveis), fila, 2 páginas por trilha
     │   │   │                    (paginasPorTrilha: OCR/rede de uma enquanto a outra usa o isolate), tempo por etapa
-    │   │   │                    (etapas/resumoEtapas), letra por capítulo (_ampliarSePreciso), prioridade da página na tela,
+    │   │   │                    (etapas/resumoEtapas), letra por capítulo (_ampliarSePreciso), _repescar, prioridade da página na tela,
     │   │   │                    falhas por etapa, avisos, alerta do capítulo (idioma trocado, página pequena),
     │   │   │                    mudarIdioma, refazer, apagar, paraLixeira/restaurar/esvaziarLixeira, organizar,
     │   │   │                    favoritar, marcarVista (lido = 90%), perfil/eventos,
     │   │   │                    exportarPasta, ordem, reordenarPaginas
-    │   │   ├── trabalhador.dart isolate de trabalho (OpenCV): abrir/faixas/analisar/finalizar/compor; decodificar;
+    │   │   ├── trabalhador.dart isolate de trabalho (OpenCV): abrir/faixas/repescar (Repescagem: mosaicos →
+    │   │   │                    linhas da página)/analisar/finalizar/compor; decodificar;
     │   │   │                    gravarTiles (JPEG ≤ 4000 px); inpaint TELEA; dicionário por idioma
     │   │   ├── ocr.dart         LeitorOcr (ML Kit por escrita), scriptDo, removerDuplicadas
     │   │   ├── tradutor.dart    Tradutor: cadeia online → ML Kit (reserva), aviso, contexto do capítulo,
@@ -193,7 +197,8 @@ tradutor-manga/
     │   ├── indice_test.dart     pastas, mover, lixeira (30 dias), migração, .zip da pasta, capa
     │   ├── biblioteca_ui_test.dart segurar → selecionar → apagar/mover/favoritar, pastas, busca, lixeira,
     │   │                        folha de compartilhar, link errado no receber
-    │   ├── leitura_test.dart    escala do OCR pela letra, releitura ampliada na esteira (fase 9)
+    │   ├── leitura_test.dart    escala do OCR pela letra, releitura ampliada, repescagem (trechos, rosto ≠ texto,
+    │   │                        realce, mosaico, juntar) na esteira (fase 9)
     │   ├── paginas_test.dart    ordem das páginas (fixture real: nomes UUID + hora do download)
     │   ├── traducao_texto_test.dart pontuação de scanlation, dicionário, correção do OCR (casos reais)
     │   ├── opencv_test.dart     tiles e inpaint (só com DARTCV_LIB_PATH)
