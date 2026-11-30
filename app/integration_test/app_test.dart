@@ -127,6 +127,56 @@ void main() {
     });
   });
 
+  // Fase 9 no aparelho: letra miúda e texto colorido (ampliação + repescagem com o
+  // ML Kit de verdade) e balão cortado entre duas páginas (sem travar).
+  testWidgets('letra miúda, texto colorido e balão cortado (fase 9)', (t) async {
+    await t.runAsync(() async {
+      Future<File> pagina(String nome, void Function(Canvas c) desenhar) async {
+        final rec = ui.PictureRecorder();
+        final c = Canvas(rec);
+        c.drawRect(const Rect.fromLTWH(0, 0, 800, 1200), Paint()..color = const Color(0xFFFFFFFF));
+        desenhar(c);
+        final im = await rec.endRecording().toImage(800, 1200);
+        final png = await im.toByteData(format: ui.ImageByteFormat.png);
+        final tmp = await getTemporaryDirectory();
+        return File('${tmp.path}/$nome.png')..writeAsBytesSync(png!.buffer.asUint8List());
+      }
+
+      void texto(Canvas c, String s, double x, double y, double tam, Color cor) {
+        (TextPainter(
+          text: TextSpan(text: s, style: TextStyle(fontSize: tam, color: cor)),
+          textDirection: TextDirection.ltr,
+        )..layout())
+            .paint(c, Offset(x, y));
+      }
+
+      final miuda = await pagina('miuda', (c) {
+        for (var j = 0; j < 3; j++) {
+          texto(c, _falas[j][0], 120, 200.0 + j * 18, 11, const Color(0xFF000000));
+        }
+        c.drawRect(const Rect.fromLTWH(100, 600, 420, 90), Paint()..color = const Color(0xFFFFE040));
+        texto(c, '정말 고마워. 다음에 또 보자.', 120, 625, 26, const Color(0xFFD02020));
+      });
+      final cima = await pagina('cima', (c) => texto(c, '오늘은 정말', 300, 1160, 28, const Color(0xFF000000)));
+      final baixo = await pagina('baixo', (c) => texto(c, '즐거웠어', 310, 6, 28, const Color(0xFF000000)));
+      final cap = (await processador.bib.importar('fase 9 ${DateTime.now().millisecondsSinceEpoch}', [
+        for (final (i, f) in [miuda, cima, baixo].indexed) Entrada('${i + 1}.png', f.readAsBytes, f.path)
+      ], const Config(origem: 'ko', destino: 'pt')))!;
+      processador.etapas.clear();
+      processador.enfileirar(cap);
+      await processador.ocioso().timeout(const Duration(minutes: 5));
+      print('FASE9 ETAPAS ${processador.resumoEtapas()}');
+      print('FASE9 ESTADOS ${cap.paginas}');
+      for (final k in cap.chaves) {
+        print('FASE9 OCR $k: ${cap.ocrSalvo(k)!.map((l) => '${l.texto}@${l.y1}').join(' | ')}');
+      }
+      final lidas = cap.ocrSalvo(cap.chaves.first)!.map((l) => l.texto).join(' ');
+      expect(lidas, contains('고마워'), reason: 'texto colorido');
+      expect(RegExp('[가-힯]').allMatches(lidas).length, greaterThan(15), reason: 'letra de 11 px');
+      expect(cap.paginas.values.toSet().difference({'ok', 'sem_texto'}), isEmpty);
+    });
+  });
+
   // Fase 7 no aparelho: servidor HTTP do link (dart:io no Android), pelo IP
   // da Wi-Fi, e o pacote recebido numa segunda biblioteca.
   testWidgets('link na Wi-Fi: servidor no celular, lista e pacote', (t) async {

@@ -241,12 +241,15 @@ Diagnóstico com páginas reais: `app/tool/grupos.dart` (como as falas são agru
 - **Teste no aparelho só pelo app de teste** `…tradutor_manga.teste` (build profile). Nunca instalar/desinstalar o pacote normal em teste: apaga os capítulos do usuário.
 - **Celular do usuário** (moto g75, USB) **só com aviso**: ele usa o aparelho. Peça antes de conectar/usar. Diagnóstico com dados reais: instalar o build *debug* por cima (mesma chave), ler com `adb shell run-as com.tradutormanga.tradutor_manga`, depois reinstalar o release.
 - **PC tem 6 GB de RAM**: emulador + Gradle juntos derrubam o emulador. Compilar primeiro, ligar o emulador depois.
-- **versionCode** sobe a cada release e é igual em todos os APKs (`force-version-code-ignoring-abi`); atual em `app/pubspec.yaml` (2.0.0+3000). A 1.0.0 distribuída usava 2001.
+- **versionCode** sobe a cada release e é igual em todos os APKs (`force-version-code-ignoring-abi`); atual em `app/pubspec.yaml` (2.1.0+3001). A 1.0.0 distribuída usava 2001.
 - APK assinado com a **chave de debug deste PC** (atualizações só instalam por cima se compiladas aqui).
 - `nucleo/` não pode importar Flutter (`dart:ui`), senão sai do isolate e dos testes do host.
 - Experimento com páginas reais do usuário: arquivos só no scratchpad/fora do git (nada de mangá real em fixtures).
 - Velocidade importa (alvo: celular de até R$ 700): nada de laço por pixel na thread da interface; máscaras no isolate, OpenCV para codecs/inpaint.
 - Mudou o que vai para o tradutor? Suba `Tradutor.versaoCache` (senão traduções velhas voltam do cache).
+- Esperar outra página na esteira: publicar o que a vizinha precisa **antes** de esperar e sempre completar
+  no `finally` (ver `_Emendas`); com 1 trilha, a vizinha na fila é puxada, senão trava.
+- Balão cortado pela borda não vira `balao` (o corte abre o contorno): não confiar só na região do grupo.
 - Correção de bug = teste de regressão que **falha sem a correção** (conferir revertendo).
 - Chaves de API só em `flutter_secure_storage` (`Cofre`); nunca em `estado.json`, `tradutores.json`, `.cbz` ou git
   (teste "a chave não vai para nenhum arquivo" em `traducao_online_test.dart`).
@@ -270,5 +273,5 @@ Diagnóstico com páginas reais: `app/tool/grupos.dart` (como as falas são agru
 
 ## Estado do plano
 
-Fases (ver `implementation_plan.md`): 1 tradutores online (DeepL, Groq, Microsoft, Gemini, LibreTranslate + offline) · 2 texto fora de balão + reconstrução (PatchMatch, borrão guiado) · 3 pastas/favoritos/lixeira/seleção · 4 PDF/tar/tar.gz · 5 perfil e estatísticas · 6 senha · 7 compartilhar por pacote e link na Wi-Fi (7b: Magic Wormhole).
-Fases 1–8 feitas (app 1.4.0–2.0.0; 8 = logo e visual). **Próxima: 7b (link pela internet com Magic Wormhole), se a Wi-Fi não bastar.**
+Fases (ver `implementation_plan.md`): 1 tradutores online (DeepL, Groq, Microsoft, Gemini, LibreTranslate + offline) · 2 texto fora de balão + reconstrução (PatchMatch, borrão guiado) · 3 pastas/favoritos/lixeira/seleção · 4 PDF/tar/tar.gz · 5 perfil e estatísticas · 6 senha · 7 compartilhar por pacote e link na Wi-Fi (7b: Magic Wormhole) · 9 ler imagem ruim (escala pela letra, repescagem), balão cortado entre páginas, 2 páginas por trilha.
+Fases 1–9 feitas (app 1.4.0–2.1.0; 8 = logo e visual; 9 = imagem ruim, balão cortado, velocidade). **Próxima: 7b (link pela internet com Magic Wormhole), se a Wi-Fi não bastar.**

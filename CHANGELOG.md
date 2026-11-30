@@ -1,5 +1,30 @@
 # Histórico de versões
 
+## App 2.1.0 (versionCode 3001) e script — 2026-11-29
+
+### Novo (fase 9: imagem ruim, balão cortado, velocidade)
+- **Lê imagem de baixa qualidade**: a escala da leitura agora vem do tamanho
+  da letra (o leitor do Google precisa de ~24 px em coreano/japonês/chinês).
+  Letra miúda é ampliada até 2x e lida de novo; o app guarda o tamanho da
+  letra do capítulo e as páginas seguintes já abrem na escala certa. Página
+  boa continua igual (não paga nada a mais).
+- **Repescagem**: o que a 1ª leitura perdeu ou leu como lixo (texto colorido,
+  branco no preto, pouco contraste) é relido como texto preto no branco e
+  ampliado 2–3x, numa chamada só por página. No script, essa técnica levou a
+  leitura de 64% para 77% (texto colorido: de 0% para ~85%).
+- **Balão cortado entre duas páginas** (webtoon fatiado): as duas metades vão
+  juntas ao tradutor como uma frase e a tradução é repartida entre as páginas.
+  Também no script (linha de comando e site).
+- **Mais rápido com tradutor online**: cada trilha trabalha em 2 páginas; enquanto
+  uma espera a internet ou a leitura, a outra usa o processador (mesma memória).
+- Tempo por etapa (abrir, ler, repescar, analisar, traduzir, desenhar, gravar)
+  medido no teste do aparelho.
+
+### Observações
+- Capítulos já traduzidos só ganham a leitura nova com "Refazer" (a leitura
+  antiga fica guardada de propósito).
+- O cache de traduções mudou de versão (as frases emendadas são novas).
+
 ## App 2.0.0 (versionCode 3000) — 2026-11-29
 
 ### Novo (fase 8: logo e visual)

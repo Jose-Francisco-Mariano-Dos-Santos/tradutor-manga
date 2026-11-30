@@ -287,7 +287,19 @@ abertura do Android 12 (o sistema só aceita vetor animado; fica a animação de
 
 ---
 
-## Fase 9 — Ler imagem ruim e balão cortado entre páginas — 📝 PROPOSTA (revisada, aguardando aprovação)
+## Fase 9 — Ler imagem ruim e balão cortado entre páginas — ✅ FEITA (app 2.1.0, 2026-11-29)
+
+Como ficou: 9e.1, 9e.2, 9a, 9b e 9c (app e script) feitos; aprovado em 2026-11-29.
+Medido no moto g75 (app de teste, páginas sintéticas 800×1200): abrir ~90–180 ms, OCR ~370–460 ms,
+repescagem ~40 ms, análise ~55–60 ms, finalizar ~40, desenhar ~12, gravar ~20 ms; 4 páginas em 0,8 s com
+o OCR refeito. Letra de 11 px e texto vermelho sobre amarelo lidos inteiros no aparelho.
+Desvios: a borda do balão cortado é achada pelo **caminho livre** até a borda (o corte abre o contorno
+e o balão não é reconhecido como balão), além da região; tradução de uma palavra só deixa "…" na página
+de baixo. **9e.3/9e.4 adiados**: no aparelho a análise é ~60 ms nas páginas sintéticas; medir com página
+real pesada antes de mexer no `detectarBalao` (no PC, 355 ms na página 800×3000). **9d não precisou**
+(sem modelo de super-resolução).
+
+Proposta aprovada:
 
 ### Diagnóstico (conferido no código)
 - **App:** `trabalhador._abrir` só **reduz** a página (máx. `larguraOcr` = 1600 px, `INTER_AREA`); nunca

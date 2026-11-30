@@ -6,6 +6,6 @@
 - [x] 9b repescagem (regiões suspeitas, realce, mosaico)
 - [x] 9c emenda entre páginas (app)
 - [x] 9c emenda no script (traduzir e site)
-- [ ] 9e.3/9e.4 conforme a medição no aparelho
+- [x] 9e.3/9e.4: adiados (análise ~60 ms no aparelho; medir com página real pesada)
 - [ ] medir no moto g75 (app de teste), testar.sh, release, docs, tag v2.1.0
 
