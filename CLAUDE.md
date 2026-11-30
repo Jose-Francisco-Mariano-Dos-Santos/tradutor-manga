@@ -216,7 +216,8 @@ tradutor-manga/
         ├── bench.dart           benchmark AOT do motor (página sintética) + PatchMatch sobre desenho
         ├── perfil.dart          tempo por etapa da análise
         ├── grupos.dart          como as falas de uma página real são agrupadas; --plano = onde cada texto ficou + colisões
-        └── corrigir.dart        o que a correção do OCR muda em frases reais
+        ├── corrigir.dart        o que a correção do OCR muda em frases reais
+        └── digital.dart         impressão digital do motor (4 variações): otimização tem que manter igual
 ```
 Dados no aparelho (não versionados): `app_flutter/biblioteca/<capítulo>/{estado.json, orig/k.img, ocr/k.json, k_N.jpg}`,
 `biblioteca/biblioteca.json` (pastas, favoritos, lixeira), `biblioteca/.capas/<pasta>.img`,
@@ -243,6 +244,8 @@ Diagnóstico com páginas reais: `app/tool/grupos.dart` (como as falas são agru
 - **PC tem 6 GB de RAM**: emulador + Gradle juntos derrubam o emulador. Compilar primeiro, ligar o emulador depois.
 - **versionCode** sobe a cada release e é igual em todos os APKs (`force-version-code-ignoring-abi`); atual em `app/pubspec.yaml` (2.1.0+3001). A 1.0.0 distribuída usava 2001.
 - APK assinado com a **chave de debug deste PC** (atualizações só instalam por cima se compiladas aqui).
+- Otimização do motor = mesmo resultado: rodar `tool/digital.dart` antes e depois (impressões iguais).
+  Máscara do tamanho da janela é o que pesa: fazer a conta no recorte (caixa + folga que a operação enxerga).
 - `nucleo/` não pode importar Flutter (`dart:ui`), senão sai do isolate e dos testes do host.
 - Experimento com páginas reais do usuário: arquivos só no scratchpad/fora do git (nada de mangá real em fixtures).
 - Velocidade importa (alvo: celular de até R$ 700): nada de laço por pixel na thread da interface; máscaras no isolate, OpenCV para codecs/inpaint.

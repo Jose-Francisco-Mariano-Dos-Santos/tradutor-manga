@@ -221,60 +221,142 @@ Mascara estrutura(Mascara tinta, List<(int, int, int, int)> perto) {
 
 const vazou = 'vazou';
 
-/// Distância de cor de uma janela da página, guardada para ser lida por
-/// sub-janelas sem cópia (dx, dy = posição da sub-janela dentro dela).
+/// Distância de cor (maior diferença por canal, como [distCor]) de uma janela
+/// da página, calculada só no pixel pedido: a inundação visita a região e a
+/// borda dela, não a janela inteira.
 class _Dist {
-  final Uint8List d;
+  final Img img;
+  final int c0, c1, c2;
   final int x0, y0, w, h;
-  _Dist(this.d, this.x0, this.y0, this.w, this.h);
+  _Dist(this.img, List<int> cor, this.x0, this.y0, this.w, this.h)
+      : c0 = cor[0],
+        c1 = cor[1],
+        c2 = cor[2];
+
+  /// Distância no pixel (x, y) da janela.
+  int at(int x, int y) {
+    final p = img.px, j = ((y0 + y) * img.w + x0 + x) * 3;
+    var d = (p[j] - c0).abs();
+    final d1 = (p[j + 1] - c1).abs(), d2 = (p[j + 2] - c2).abs();
+    if (d1 > d) d = d1;
+    if (d2 > d) d = d2;
+    return d;
+  }
 }
 
-/// Pixels de texto que a inundação pode atravessar: retângulos do OCR menos
-/// os traços ligados a algo fora do texto (borda do balão). Só no recorte de
-/// cada aglomerado de texto — o resto da janela não é tocado.
-Mascara _passagens(_Dist dist, int x0, int y0, int w, int h, int tol, List<Linha> dentro) {
-  final pass = Mascara(w, h);
-  final rects = retangulosPerto(dentro, x0, y0, x0 + w, y0 + h);
-  if (rects.isEmpty) return pass;
-  final tinta = Mascara(w, h);
-  // tinta só onde importa: caixa de todos os retângulos (+1)
-  var a0 = w, b0 = h, a1 = 0, b1 = 0;
-  for (final r in rects) {
-    a0 = math.min(a0, r.$1);
-    b0 = math.min(b0, r.$2);
-    a1 = math.max(a1, r.$3);
-    b1 = math.max(b1, r.$4);
-  }
-  a0 = math.max(0, a0 - 1);
-  b0 = math.max(0, b0 - 1);
-  a1 = math.min(w, a1 + 1);
-  b1 = math.min(h, b1 + 1);
-  for (var y = b0; y < b1; y++) {
-    final src = (y0 - dist.y0 + y) * dist.w + (x0 - dist.x0);
-    for (var x = a0; x < a1; x++) {
-      tinta.d[y * w + x] = dist.d[src + x] > tol ? 1 : 0;
+/// Passagens pelas letras, calculadas por aglomerado de texto só quando a
+/// inundação encosta nele (o resto da janela nunca é tocado). Mesmo resultado
+/// da conta na janela inteira: a [estrutura] já é feita por aglomerado e os
+/// aglomerados não se tocam.
+class _Pass {
+  final _Dist dist;
+  final int x0, y0, w, h, tol;
+  final _aglos = <_Aglo>[];
+  var _u0 = 1 << 30, _v0 = 1 << 30, _u1 = -1, _v1 = -1; // caixa de todos
+
+  _Pass(this.dist, this.x0, this.y0, this.w, this.h, this.tol, List<Linha> dentro) {
+    final rects = <(int, int, int, int)>[];
+    final dono = <Linha>[];
+    for (final l in dentro) {
+      final r = retangulosPerto([l], x0, y0, x0 + w, y0 + h);
+      if (r.isEmpty) continue;
+      rects.add(r.single);
+      dono.add(l);
     }
-  }
-  final estr = estrutura(tinta, rects);
-  for (final l in dentro) {
-    final a = math.max(0, l.x1 - x0), b = math.max(0, l.y1 - y0);
-    final c = math.min(w, l.x2 - x0), d = math.min(h, l.y2 - y0);
-    for (var y = b; y < d; y++) {
-      for (var x = a; x < c; x++) {
-        if (estr.d[y * w + x] == 0) pass.d[y * w + x] = 1;
+    final n = rects.length;
+    final pai = List.generate(n, (i) => i);
+    int raiz(int i) {
+      while (pai[i] != i) {
+        pai[i] = pai[pai[i]];
+        i = pai[i];
+      }
+      return i;
+    }
+
+    for (var i = 0; i < n; i++) {
+      for (var j = i + 1; j < n; j++) {
+        final a = rects[i], b = rects[j];
+        // encostam (inclusive na diagonal) = mesmo aglomerado (como na estrutura)
+        if (a.$1 <= b.$3 && b.$1 <= a.$3 && a.$2 <= b.$4 && b.$2 <= a.$4) pai[raiz(i)] = raiz(j);
       }
     }
+    final grupos = <int, List<int>>{};
+    for (var i = 0; i < n; i++) {
+      grupos.putIfAbsent(raiz(i), () => []).add(i);
+    }
+    for (final idx in grupos.values) {
+      final ag = _Aglo([for (final i in idx) rects[i]], [for (final i in idx) dono[i]]);
+      _aglos.add(ag);
+      _u0 = math.min(_u0, ag.a0);
+      _v0 = math.min(_v0, ag.b0);
+      _u1 = math.max(_u1, ag.a1);
+      _v1 = math.max(_v1, ag.b1);
+    }
   }
-  return pass;
+
+  bool at(int x, int y) {
+    if (x < _u0 || y < _v0 || x >= _u1 || y >= _v1) return false;
+    for (final ag in _aglos) {
+      if (x >= ag.a0 && y >= ag.b0 && x < ag.a1 && y < ag.b1) {
+        final m = ag.pass ??= _calcular(ag);
+        return m.d[(y - ag.b0) * m.w + x - ag.a0] != 0;
+      }
+    }
+    return false;
+  }
+
+  /// Linhas do aglomerado menos os traços de tinta ligados a algo fora dele.
+  Mascara _calcular(_Aglo ag) {
+    final cx0 = math.max(0, ag.a0 - 1), cy0 = math.max(0, ag.b0 - 1);
+    final cx1 = math.min(w, ag.a1 + 1), cy1 = math.min(h, ag.b1 + 1);
+    final cw = cx1 - cx0, ch = cy1 - cy0;
+    final t = Mascara(cw, ch), meu = Mascara(cw, ch);
+    final ox = x0 - dist.x0 + cx0, oy = y0 - dist.y0 + cy0;
+    for (var y = 0; y < ch; y++) {
+      for (var x = 0; x < cw; x++) {
+        t.d[y * cw + x] = dist.at(ox + x, oy + y) > tol ? 1 : 0;
+      }
+    }
+    for (final (a, b, c, d) in ag.rects) {
+      for (var y = b; y < d; y++) {
+        meu.d.fillRange((y - cy0) * cw + a - cx0, (y - cy0) * cw + c - cx0, 1);
+      }
+    }
+    final ligado = propagar(t, t.menos(meu));
+    final pw = ag.a1 - ag.a0, out = Mascara(pw, ag.b1 - ag.b0);
+    for (final l in ag.linhas) {
+      final a = math.max(0, l.x1 - x0), b = math.max(0, l.y1 - y0);
+      final c = math.min(w, l.x2 - x0), d = math.min(h, l.y2 - y0);
+      for (var y = b; y < d; y++) {
+        for (var x = a; x < c; x++) {
+          if (ligado.d[(y - cy0) * cw + x - cx0] == 0) out.d[(y - ag.b0) * pw + x - ag.a0] = 1;
+        }
+      }
+    }
+    return out;
+  }
+}
+
+class _Aglo {
+  final List<(int, int, int, int)> rects;
+  final List<Linha> linhas;
+  late final int a0, b0, a1, b1;
+  Mascara? pass;
+  _Aglo(this.rects, this.linhas) {
+    a0 = rects.map((r) => r.$1).reduce(math.min);
+    b0 = rects.map((r) => r.$2).reduce(math.min);
+    a1 = rects.map((r) => r.$3).reduce(math.max);
+    b1 = rects.map((r) => r.$4).reduce(math.max);
+  }
 }
 
 /// Inundação lendo a distância direto (sem montar a máscara 'ok' inteira).
 /// soFechada: devolve null assim que encostar na beirada (região aberta).
-Mascara? _inundarNucleo(_Dist dist, int x0, int y0, int w, int h, int tol, Mascara pass, List<int> sementes,
+Mascara? _inundarNucleo(_Dist dist, int x0, int y0, int w, int h, int tol, _Pass pass, List<int> sementes,
     bool soFechada) {
-  final reg = Mascara(w, h), r = reg.d, p = pass.d, dd = dist.d;
-  final off = (y0 - dist.y0) * dist.w + (x0 - dist.x0), dw = dist.w;
-  bool ok(int x, int y) => p[y * w + x] != 0 || dd[off + y * dw + x] <= tol;
+  final reg = Mascara(w, h), r = reg.d;
+  final ox = x0 - dist.x0, oy = y0 - dist.y0;
+  bool ok(int x, int y) => dist.at(ox + x, oy + y) <= tol || pass.at(x, y);
   final pilha = <int>[...sementes];
   while (pilha.isNotEmpty) {
     final i = pilha.removeLast();
@@ -310,20 +392,19 @@ Object? inundar(Img img, int x0, int y0, int x1, int y1, List<(double, double)> 
     List<Linha> passaveis,
     {int tol = 48, bool soFechada = false}) {
   final w = x1 - x0, h = y1 - y0;
-  return _inundarEm(_Dist(distCor(img, x0, y0, x1, y1, cor), x0, y0, w, h), x0, y0, w, h, sementes, passaveis,
+  return _inundarEm(_Dist(img, cor, x0, y0, w, h), x0, y0, w, h, sementes, passaveis,
       tol, soFechada);
 }
 
 Object? _inundarEm(_Dist dist, int x0, int y0, int w, int h, List<(double, double)> sementes, List<Linha> passaveis,
     int tol, bool soFechada) {
   final dentro = passaveis.where((l) => l.x2 > x0 && l.x1 < x0 + w && l.y2 > y0 && l.y1 < y0 + h).toList();
-  final pass = _passagens(dist, x0, y0, w, h, tol, dentro);
-  final off = (y0 - dist.y0) * dist.w + (x0 - dist.x0);
+  final pass = _Pass(dist, x0, y0, w, h, tol, dentro);
   final sem = <int>[];
   for (final (sx, sy) in sementes) {
     final px = (sx - x0).toInt(), py = (sy - y0).toInt();
     if (px < 0 || px >= w || py < 0 || py >= h) continue;
-    if (pass.d[py * w + px] != 0 || dist.d[off + py * dist.w + px] <= tol) sem.add(py * w + px);
+    if (pass.at(px, py) || dist.at(x0 - dist.x0 + px, y0 - dist.y0 + py) <= tol) sem.add(py * w + px);
   }
   if (sem.isEmpty) return null;
   return _inundarNucleo(dist, x0, y0, w, h, tol, pass, sem, soFechada) ?? vazou;
@@ -372,16 +453,27 @@ Regiao? detectarBalao(Img img, Linha l, List<Linha> passaveis, List<int> cor) {
     for (final fator in const [1, 3]) {
       final m = math.min(math.max(6 * h, 70) * fator, 900);
       final (x0, y0, x1, y1) = janela(caixa, m, m, img.w, img.h);
-      final dist = dists.putIfAbsent(fator, () => _Dist(distCor(img, x0, y0, x1, y1, cor), x0, y0, x1 - x0, y1 - y0));
+      final dist = dists.putIfAbsent(fator, () => _Dist(img, cor, x0, y0, x1 - x0, y1 - y0));
       final reg = _inundarEm(dist, x0, y0, x1 - x0, y1 - y0, [c], passaveis, tol, true);
       if (reg == null) break;
       if (reg is Mascara) {
-        final cheio = preencherBuracos(reg);
+        // contas só no retângulo da região (+1 px): o resto da janela é fora
+        final cx = reg.caixa()!;
+        final c0 = math.max(0, cx.$1 - 1), d0 = math.max(0, cx.$2 - 1);
+        final c1 = math.min(reg.w, cx.$3 + 1), d1 = math.min(reg.h, cx.$4 + 1);
+        final rr = reg.recorte(c0, d0, c1, d1);
+        final cheio = preencherBuracos(rr);
         if (cheio.soma < 1.3 * l.w * l.h) break;
+        final ax0 = x0 + c0, ay0 = y0 + d0, ax1 = x0 + c1, ay1 = y0 + d1;
         final perto = pertoDosTextos(
-            passaveis.where((o) => o.x2 > x0 && o.x1 < x1 && o.y2 > y0 && o.y1 < y1), x0, y0, x1, y1);
-        if (furosEspalhados(cheio.menos(reg).menos(perto), cheio)) break;
-        return Regiao(x0, y0, cheio, reg, true);
+            passaveis.where((o) => o.x2 > x0 && o.x1 < x1 && o.y2 > y0 && o.y1 < y1), ax0, ay0, ax1, ay1);
+        if (furosEspalhados(cheio.menos(rr).menos(perto), cheio)) break;
+        // a região volta no tamanho da janela (a limpeza usa a janela em volta)
+        final area = Mascara(reg.w, reg.h);
+        for (var y = 0; y < cheio.h; y++) {
+          area.d.setRange((d0 + y) * reg.w + c0, (d0 + y) * reg.w + c1, cheio.d, y * cheio.w);
+        }
+        return Regiao(x0, y0, area, reg, true);
       }
     }
   }
@@ -616,6 +708,50 @@ void marcarTinta(Img img, Grupo g) {
     g.tinta = tintaSobreArte(img, g, rect);
     return;
   }
+  // Tudo abaixo só muda pixels perto do texto e da região: a conta é feita num
+  // recorte (caixa da região e dos textos + folga) e volta no tamanho da
+  // janela. Folga 2k+2 no balão fechado: o fechamento (dilatar k, dilatar k)
+  // enxerga o mesmo que na janela inteira; fora do recorte tudo é zero.
+  final k = math.max(3, (g.corpo * 0.5).toInt());
+  var c0 = ww, d0 = hh, c1 = 0, d1 = 0;
+  final ca = r.area.caixa();
+  if (ca != null) {
+    c0 = ca.$1;
+    d0 = ca.$2;
+    c1 = ca.$3;
+    d1 = ca.$4;
+  }
+  for (final l in g.linhas) {
+    final e = (l.altura * 0.45).toInt() + 3;
+    c0 = math.min(c0, l.x1 - e - x0);
+    d0 = math.min(d0, l.y1 - e - y0);
+    c1 = math.max(c1, l.x2 + e - x0);
+    d1 = math.max(d1, l.y2 + e - y0);
+  }
+  final folga = r.fechada ? 2 * k + 2 : 2;
+  c0 = math.max(0, c0 - folga);
+  d0 = math.max(0, d0 - folga);
+  c1 = math.min(ww, c1 + folga);
+  d1 = math.min(hh, d1 + folga);
+  if (c0 >= c1 || d0 >= d1) (c0, d0, c1, d1) = (0, 0, ww, hh); // não deve acontecer: janela inteira
+  final (tinta, area) = _tintaDoTexto(img, g, x0 + c0, y0 + d0, c1 - c0, d1 - d0, r.area.recorte(c0, d0, c1, d1), k);
+  g.tinta = _colar(tinta, c0, d0, ww, hh);
+  r.area = _colar(area, c0, d0, ww, hh);
+}
+
+Mascara _colar(Mascara m, int c0, int d0, int ww, int hh) {
+  if (m.w == ww && m.h == hh) return m;
+  final out = Mascara(ww, hh);
+  for (var y = 0; y < m.h; y++) {
+    out.d.setRange((d0 + y) * ww + c0, (d0 + y) * ww + c0 + m.w, m.d, y * m.w);
+  }
+  return out;
+}
+
+/// Letras do texto (manchas que encostam num retângulo do OCR, sem a borda
+/// do balão) e a área livre, na janela (x0, y0, ww, hh) com a [area] dela.
+(Mascara, Mascara) _tintaDoTexto(Img img, Grupo g, int x0, int y0, int ww, int hh, Mascara area, int k) {
+  final rect = mascaraRetangulos(g.linhas, x0, y0, x0 + ww, y0 + hh);
   final limite = pertoDosTextos(g.linhas, x0, y0, x0 + ww, y0 + hh);
   final dist = distCor(img, x0, y0, x0 + ww, y0 + hh, g.cor);
   final tudo = limiar(dist, ww, hh, 48, acima: true);
@@ -623,16 +759,15 @@ void marcarTinta(Img img, Grupo g) {
   // tinta_do_texto: manchas que encostam num retângulo do OCR
   final letras = tudo.e(limite).menos(estr);
   final sementes = letras.e(rect);
-  final tinta = sementes.algum ? propagar(letras, sementes) : sementes;
-  g.tinta = dilatar(tinta, 1).menos(estr);
-  if (r.fechada) {
-    final k = math.max(3, (g.corpo * 0.5).toInt());
-    final fechado = dilatar(dilatar(r.area, k).nao(), k).nao();
-    final mordida = fechado.menos(r.area).e(limite).e(tudo);
-    if (mordida.algum) g.tinta!.ouIgual(dilatar(mordida, 1).e(fechado));
+  final tinta0 = sementes.algum ? propagar(letras, sementes) : sementes;
+  final tinta = dilatar(tinta0, 1).menos(estr);
+  if (g.regiao!.fechada) {
+    final fechado = dilatar(dilatar(area, k).nao(), k).nao();
+    final mordida = fechado.menos(area).e(limite).e(tudo);
+    if (mordida.algum) tinta.ouIgual(dilatar(mordida, 1).e(fechado));
   }
   final livre = rect.menos(estr);
-  r.area = fecharFurinhos(r.area.ou(g.tinta!).ou(livre));
+  return (tinta, fecharFurinhos(area.ou(tinta).ou(livre)));
 }
 
 /// Só as letras (preenchimento + contorno) do texto sobre o desenho.
@@ -928,7 +1063,42 @@ void limparGrupo(Img img, Grupo g, [FuncInpaint? inpaint]) {
     reconstruir(img, x0, y0, mask, inpaint);
     return;
   }
-  final apagar = g.tinta?.copia() ?? mascaraRetangulos(g.linhas, x0, y0, x1, y1, m);
+  // A limpeza só mexe perto da região e do texto: conta num recorte (caixa da
+  // área, do fundo, da tinta e dos textos com a maior margem usada + 2 da
+  // dilatação + 13 do inpaint de reserva) e a área volta no tamanho da janela.
+  final tinta = g.tinta != null && g.tinta!.w == ww && g.tinta!.h == hh ? g.tinta : null;
+  final mg = math.max(m, (g.corpo * 0.8).toInt() + 4) + 2 + 13;
+  var c0 = ww, d0 = hh, c1 = 0, d1 = 0;
+  void junta((int, int, int, int)? c) {
+    if (c == null) return;
+    c0 = math.min(c0, c.$1);
+    d0 = math.min(d0, c.$2);
+    c1 = math.max(c1, c.$3);
+    d1 = math.max(d1, c.$4);
+  }
+
+  junta(r.area.caixa());
+  junta(r.fundo?.caixa());
+  junta(tinta?.caixa());
+  for (final l in g.linhas) {
+    junta((l.x1 - x0 - mg, l.y1 - y0 - mg, l.x2 - x0 + mg, l.y2 - y0 + mg));
+  }
+  c0 = math.max(0, c0 - 13);
+  d0 = math.max(0, d0 - 13);
+  c1 = math.min(ww, c1 + 13);
+  d1 = math.min(hh, d1 + 13);
+  if (c0 >= c1 || d0 >= d1 || (c0 == 0 && d0 == 0 && c1 == ww && d1 == hh)) {
+    _limpar(img, g, r, tinta, m, inpaint);
+    return;
+  }
+  final sub = Regiao(x0 + c0, y0 + d0, r.area.recorte(c0, d0, c1, d1), r.fundo?.recorte(c0, d0, c1, d1), r.fechada);
+  _limpar(img, g, sub, tinta?.recorte(c0, d0, c1, d1), m, inpaint);
+  r.area = _colar(sub.area, c0, d0, ww, hh);
+}
+
+void _limpar(Img img, Grupo g, Regiao r, Mascara? tinta, int m, FuncInpaint? inpaint) {
+  final ww = r.area.w, hh = r.area.h, x0 = r.x0, y0 = r.y0, x1 = x0 + ww, y1 = y0 + hh;
+  final apagar = tinta?.copia() ?? mascaraRetangulos(g.linhas, x0, y0, x1, y1, m);
   if (r.fechada && r.fundo != null) {
     final buracos = r.area.menos(r.fundo!).menos(apagar);
     final areaTxt = math.max(1, mascaraRetangulos(g.linhas, x0, y0, x1, y1).soma);

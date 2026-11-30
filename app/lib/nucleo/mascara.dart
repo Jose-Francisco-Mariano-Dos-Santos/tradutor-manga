@@ -156,7 +156,8 @@ void _encher(Uint8List o, Uint8List r, int w, int h, List<int> pilha) {
     for (var x = a; x <= b; x++) {
       r[base + x] = 1;
     }
-    for (final yy in [y - 1, y + 1]) {
+    for (var k = 0; k < 2; k++) {
+      final yy = k == 0 ? y - 1 : y + 1;
       if (yy < 0 || yy >= h) continue;
       final bb = yy * w;
       var dentro = false;
