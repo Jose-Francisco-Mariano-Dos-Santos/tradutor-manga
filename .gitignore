@@ -28,3 +28,6 @@ dist/
 # sistema
 .DS_Store
 *.swp
+
+# biblioteca do Magic Wormhole gerada por scripts/gerar_wormhole.sh (binário)
+app/android/app/libs/*.aar

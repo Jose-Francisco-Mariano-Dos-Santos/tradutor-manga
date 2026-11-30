@@ -391,7 +391,7 @@ medição → decidir 9d. Versão 2.1.0. Arquivos novos entram na
 
 ---
 
-## Fase 10 — Perfil com obras, conquistas, gráficos e ranking — 📝 PROPOSTA (aguardando aprovação)
+## Fase 10 — Perfil com obras, conquistas, gráficos e ranking — 10a aprovada (2026-11-29), 10b adiada
 
 Pedido (2026-11-29): perfil "semelhante ao Nexus Toons": obras com capa, conquistas, estatísticas com
 gráficos e um ranking global para competir.
@@ -418,7 +418,7 @@ gráficos e um ranking global para competir.
   XP/nível) · `[NEW] dados/conquistas.dart` (lista e regras, puro) · `[MODIFY] ui/perfil.dart` (abas:
   Visão geral · Obras · Conquistas · Ranking) · `[NEW] ui/graficos.dart` · testes com relógio falso.
 
-### 10b — Ranking global (competição) — **[DECIDIR] precisa de servidor**
+### 10b — Ranking global (competição) — ⏸ ADIADO (usuário, 2026-11-29: "para outra hora"); precisa de servidor
 Sem servidor não existe ranking entre pessoas que não se conhecem. O mínimo:
 - Placar por XP da semana/mês/sempre; cada pessoa entra só se **ligar** (apelido + avatar; nunca nomes de
   capítulos, obras ou imagens). Sair apaga os dados de lá.
@@ -431,7 +431,7 @@ Sem servidor não existe ranking entre pessoas que não se conhecem. O mínimo:
   as páginas — não dá com tradução no aparelho. Fica como competição amigável.
 - Antes de fazer: você cria o projeto no Firebase/Supabase; eu escrevo regras, telas e testes.
 
-## Fase 7b — Capítulos pela internet com código curto (Magic Wormhole) — 📝 PROPOSTA (aguardando aprovação)
+## Fase 7b — Capítulos pela internet com código curto (Magic Wormhole) — aprovada (2026-11-29), em andamento
 
 Escolhido (2026-11-29): código curto tipo `7-guitarra-oceano`.
 - Protocolo **Magic Wormhole** (criptografia ponta a ponta com PAKE: o código curto vira uma chave forte;

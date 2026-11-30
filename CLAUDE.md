@@ -38,6 +38,7 @@ tradutor-manga/
 │   ├── release.sh             APKs 64/32 bits e universal em dist/atual/ (anterior → antigas/) + conferir_apk.sh
 │   ├── conferir_apk.sh        falha se o R8 removeu classes do ML Kit do APK
 │   ├── conferir_arvore.sh     falha se um arquivo versionado não estiver nesta árvore
+│   ├── gerar_wormhole.sh      compila app/android/wormhole (Go) em app/android/app/libs/wormhole.aar (gomobile; fora do git)
 │   └── gerar_icone.py         ícone do app (vetor adaptável + monocromático + PNGs + docs/logo): letras da Noto CJK
 │                              viram contorno (fontTools); rodar de novo ao mudar cores/medidas
 ├── python/
@@ -181,6 +182,8 @@ tradutor-manga/
     │   ├── app/src/debug|profile/AndroidManifest.xml  gerados (permissão de internet em debug/profile)
     │   ├── build.gradle.kts      compileSdk dos plugins = 36; módulos do OpenCV via opencv_modulos.sh
     │   ├── opencv_modulos.sh     só core/imgproc/imgcodecs/photo (OpenCV 22 → 12 MB)
+    │   ├── wormhole/             ponte Go do Magic Wormhole (fase 7b): ponte.go (Enviar/Receber, Ouvinte,
+    │   │                         Cancelar), ponte_test.go (WORMHOLE_REDE=1 = servidores públicos), go.mod/go.sum
     │   ├── gradle.properties     force-version-code-ignoring-abi; mobile_scanner unbundled (modelo do Play Services)
     │   └── settings.gradle.kts, gradle/wrapper/gradle-wrapper.properties   gerados
     ├── test/                  testes de unidade/widget (host, sem celular)
