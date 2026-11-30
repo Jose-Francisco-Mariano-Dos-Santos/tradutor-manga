@@ -12,6 +12,7 @@ import 'package:opencv_core/opencv.dart' as cv;
 import '../nucleo/dicionario.dart';
 import '../nucleo/fonte.dart';
 import '../nucleo/imagem.dart';
+import '../nucleo/emenda.dart';
 import '../nucleo/letra.dart';
 import '../nucleo/mascara.dart';
 import '../nucleo/modelos.dart';
@@ -139,11 +140,17 @@ class Trabalhador implements Trilha {
               (f[4] as TransferableTypedData).materialize().asUint8List())
       ];
 
-  /// Agrupa e monta os originais. Devolve (falas, frases de arte) a traduzir.
+  /// Agrupa e monta os originais. Devolve (falas, frases de arte) a traduzir,
+  /// se não tem texto e as falas cortadas pela borda.
   @override
-  Future<(List<String>, List<String>, bool)> analisar(int pag, List<Linha> linhas, Config cfg) async {
+  Future<(List<String>, List<String>, bool, List<Borda>)> analisar(int pag, List<Linha> linhas, Config cfg) async {
     final r = await _pedir<List>('analisar', [pag, [for (final l in linhas) l.toJson()], cfg.toJson()]);
-    return ((r[0] as List).cast<String>(), (r[1] as List).cast<String>(), r[2] as bool);
+    return (
+      (r[0] as List).cast<String>(),
+      (r[1] as List).cast<String>(),
+      r[2] as bool,
+      [for (final b in r[3] as List) Borda.fromJson(b as List)]
+    );
   }
 
   @override
@@ -299,7 +306,7 @@ List<Object?> _analisar(_Pagina p, List linhas, Map cfg, Map<String, Dicionario>
   final c = Config.fromJson(cfg);
   final a = analisar(p.img, [for (final l in linhas) Linha.fromJson(l as Map)], c, dic: dics[c.origem]);
   p.analise = a;
-  return [a.textosFalas, a.textosArte, a.semTexto];
+  return [a.textosFalas, a.textosArte, a.semTexto, [for (final b in falasNaBorda(a)) b.toJson()]];
 }
 
 List<String> _compor(_Pagina p, List camadas, String pasta, String chave, int qualidade) {

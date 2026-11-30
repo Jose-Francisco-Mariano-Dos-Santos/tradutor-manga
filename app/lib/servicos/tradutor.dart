@@ -180,7 +180,7 @@ class Tradutor {
   /// Sobe quando muda o que vai ao tradutor: traduções antigas do cache
   /// (ex.: "Where am I?.." -> "Onde eu sou?") não voltam depois da correção.
   /// v3: a chave inclui o motor.
-  static const versaoCache = 3;
+  static const versaoCache = 4; // 4: falas cortadas entre páginas vão juntas (fase 9c)
   static const tamanhoContexto = 30;
   String _k(String motor, String t) => 'v$versaoCache|$motor|$de|$para|$t';
   bool get mesmoIdioma => linguaDo(de) == linguaDo(para);

@@ -92,6 +92,7 @@ void main() {
             File('${cap.dir.path}/ocr/$k.json').deleteSync();
           }
           processador.tempos.clear();
+          processador.etapas.clear();
           processador.refazer(cap, tudo: true);
         } else {
           processador.enfileirar(cap);

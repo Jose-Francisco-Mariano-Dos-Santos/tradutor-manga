@@ -19,6 +19,7 @@ import '../dados/indice.dart';
 import '../dados/pacote.dart';
 import '../dados/perfil.dart';
 import '../dados/preferencias.dart';
+import '../nucleo/emenda.dart';
 import '../nucleo/letra.dart';
 import '../nucleo/modelos.dart';
 import '../nucleo/motor.dart';
@@ -42,7 +43,7 @@ abstract class Trilha {
 
   /// Trechos que a 1ª leitura perdeu ou leu como lixo, realçados e ampliados.
   Future<Repescagem> repescar(int pag, List<Linha> boas, List<Linha> ruins);
-  Future<(List<String>, List<String>, bool)> analisar(int pag, List<Linha> linhas, Config cfg);
+  Future<(List<String>, List<String>, bool, List<Borda>)> analisar(int pag, List<Linha> linhas, Config cfg);
   Future<List<Desenho>> finalizar(int pag, Map<String, String> traducoes);
   Future<List<String>> compor(int pag, List<Camada> camadas, String pasta, String chave, int qualidade);
   Future<void> descartar(int pag);
@@ -340,6 +341,7 @@ class Processador extends ChangeNotifier {
       _avisar('Não consegui ler as chaves dos tradutores (${mensagemDeErro(e)}); usando o do aparelho');
     }
     final trad = ambiente.criarTradutor(c.cfg.origem, c.cfg.destino, cacheTrad, online);
+    final em = _Emendas();
     try {
       // [paginasPorTrilha] páginas por trilha: enquanto uma espera o OCR (nativo)
       // ou a tradução (rede), a outra usa o isolate. Nenhum isolate a mais.
@@ -350,25 +352,39 @@ class Processador extends ChangeNotifier {
             while (!_cancelados.contains(c.nome)) {
               final k = _proxima(c);
               if (k == null) break;
-              _emAndamento.add('${c.nome}/$k');
-              try {
-                await _pagina(t, c, k, ocr, trad);
-              } finally {
-                _emAndamento.remove('${c.nome}/$k');
-              }
+              await _rodarPagina(t, c, k, ocr, trad, em);
               if (_cancelados.contains(c.nome)) break;
-              c.salvar();
-              notifyListeners();
             }
           }()
       ]);
+      // páginas puxadas por uma vizinha (balão cortado) que ainda não acabaram
+      while (em.puxadas.isNotEmpty) {
+        await em.puxadas.removeLast();
+      }
     } finally {
       await ocr.fechar();
       await trad.fechar();
     }
   }
 
-  Future<void> _pagina(Trilha t, Capitulo c, String k, Ocr ocr, Tradutor trad) async {
+  Future<void> _rodarPagina(Trilha t, Capitulo c, String k, Ocr ocr, Tradutor trad, _Emendas em,
+      {bool puxada = false}) async {
+    _emAndamento.add('${c.nome}/$k');
+    try {
+      await _pagina(t, c, k, ocr, trad, em, puxada: puxada);
+    } finally {
+      _emAndamento.remove('${c.nome}/$k');
+    }
+    if (_cancelados.contains(c.nome)) return;
+    c.salvar();
+    notifyListeners();
+  }
+
+  Future<void> _pagina(Trilha t, Capitulo c, String k, Ocr ocr, Tradutor trad, _Emendas em,
+      {bool puxada = false}) async {
+    em.iniciadas.add(k);
+    final ch = c.chaves, i = ch.indexOf(k);
+    final anterior = i > 0 ? ch[i - 1] : null, seguinte = i >= 0 && i + 1 < ch.length ? ch[i + 1] : null;
     final sw = Stopwatch()..start();
     final pag = _seqPag++;
     var aberta = false;
@@ -392,10 +408,38 @@ class Processador extends ChangeNotifier {
       _conferirLeitura(c, k, ab.w, linhas);
       etapa = 'falha_traducao';
       se.reset();
-      final (falas, arte, semTexto) = await t.analisar(pag, linhas, c.cfg);
+      final (falas, arte, semTexto, bordas) = await t.analisar(pag, linhas, c.cfg);
       _medir('analisar', se);
-      var falhouTraducao = false;
+      em.borda(k).complete(bordas); // antes de qualquer espera: a vizinha nunca trava
       final textos = {...falas, ...arte};
+      // metade de baixo de um balão cortado: vem traduzida pela página de cima
+      var recebidas = const <String, String>{};
+      if (anterior != null && bordas.any((b) => !b.embaixo) && em.iniciadas.contains(anterior)) {
+        recebidas = await em.parte(k).future.timeout(const Duration(minutes: 3), onTimeout: () => const {});
+        textos.removeAll(recebidas.keys);
+      }
+      // metade de cima: junta com a de baixo da seguinte e traduz como uma frase
+      var pares = const <(Borda, Borda)>[];
+      if (seguinte != null && bordas.any((b) => b.embaixo)) {
+        if (!em.iniciadas.contains(seguinte) &&
+            !puxada &&
+            c.paginas[seguinte] == 'pendente' &&
+            !_emAndamento.contains('${c.nome}/$seguinte')) {
+          em.puxadas.add(_rodarPagina(t, c, seguinte, ocr, trad, em, puxada: true)); // vizinha ainda na fila: puxa
+        }
+        if (em.iniciadas.contains(seguinte)) {
+          final viz = await em.borda(seguinte).future.timeout(const Duration(minutes: 3), onTimeout: () => const []);
+          pares = parear(bordas, viz);
+        }
+      }
+      final juntas = <(Borda, Borda), String>{};
+      for (final p in pares) {
+        if (!textos.remove(p.$1.texto)) continue;
+        final j = juntarFalas(p.$1.texto, p.$2.texto, c.cfg.origem);
+        juntas[p] = j;
+        textos.add(j);
+      }
+      var falhouTraducao = false;
       var trads = <String, String>{};
       if (textos.isNotEmpty) {
         try {
@@ -411,6 +455,19 @@ class Processador extends ChangeNotifier {
         if (trads.values.where((v) => v.isEmpty).length > textos.length / 2) falhouTraducao = true;
         _medir('traduzir', se);
       }
+      final paraSeguinte = <String, String>{};
+      for (final MapEntry(key: (a, b), value: j) in juntas.entries) {
+        final tj = trads.remove(j) ?? '';
+        if (tj.isEmpty) {
+          trads[a.texto] = '';
+          continue; // sem tradução: a de baixo traduz a sua metade sozinha
+        }
+        final (p1, p2) = repartir(tj, a.texto, b.texto);
+        trads[a.texto] = p1;
+        paraSeguinte[b.texto] = p2;
+      }
+      if (seguinte != null && !em.parte(seguinte).isCompleted) em.parte(seguinte).complete(paraSeguinte);
+      trads.addAll(recebidas);
       se.reset();
       final desenhos = await t.finalizar(pag, trads);
       _medir('finalizar', se);
@@ -440,6 +497,10 @@ class Processador extends ChangeNotifier {
         c.tiles[k] = (await t.compor(p2, const [], c.dir.path, k, 90)).length;
         c.versao[k] = (c.versao[k] ?? 0) + 1;
       } catch (_) {}
+    } finally {
+      // falhou no meio: as vizinhas não ficam esperando
+      if (!em.borda(k).isCompleted) em.borda(k).complete(const []);
+      if (seguinte != null && !em.parte(seguinte).isCompleted) em.parte(seguinte).complete(const {});
     }
   }
 
@@ -594,3 +655,21 @@ class Processador extends ChangeNotifier {
 }
 
 final processador = Processador();
+
+/// Falas cortadas entre páginas vizinhas numa rodada do capítulo. Cada página
+/// publica as suas bordas logo depois da análise (antes de esperar qualquer
+/// coisa) e a de cima sempre entrega a parte da de baixo (vazia se não houver):
+/// ninguém espera em círculo.
+class _Emendas {
+  final _bordas = <String, Completer<List<Borda>>>{};
+  final _partes = <String, Completer<Map<String, String>>>{};
+
+  /// Páginas que começaram nesta rodada (as outras não entram em emenda).
+  final iniciadas = <String>{};
+
+  /// Páginas puxadas por uma vizinha (ainda na fila quando ela precisou).
+  final puxadas = <Future<void>>[];
+
+  Completer<List<Borda>> borda(String k) => _bordas.putIfAbsent(k, Completer.new);
+  Completer<Map<String, String>> parte(String k) => _partes.putIfAbsent(k, Completer.new);
+}

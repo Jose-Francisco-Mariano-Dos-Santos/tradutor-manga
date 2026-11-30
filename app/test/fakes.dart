@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:tradutor_manga/dados/preferencias.dart';
+import 'package:tradutor_manga/nucleo/emenda.dart';
 import 'package:tradutor_manga/nucleo/letra.dart';
 import 'package:tradutor_manga/nucleo/modelos.dart';
 import 'package:tradutor_manga/nucleo/motor.dart';
@@ -47,6 +48,7 @@ class TrilhaFalsa implements Trilha {
     if (!File(caminho).existsSync()) throw const FileSystemException('sumiu');
     abertas.add(pag);
     ordem.add(caminho.split('/').last.split('.').first);
+    _nomes[pag] = ordem.last;
     letras.add(letra);
     return Aberta(largura, 1200, precisaOcr ? _faixa(letra, alvo) : []);
   }
@@ -70,15 +72,26 @@ class TrilhaFalsa implements Trilha {
     return f;
   }
 
-  @override
-  Future<(List<String>, List<String>, bool)> analisar(int pag, List<Linha> linhas, Config cfg) async {
-    vezesAnalisar++;
-    final textos = [for (final l in linhas) l.texto];
-    return (textos, <String>[], textos.isEmpty);
-  }
+  /// Falas cortadas pela borda, por página (nome do arquivo sem extensão).
+  final bordas = <String, List<Borda>>{};
+  final _nomes = <int, String>{};
 
   @override
-  Future<List<Desenho>> finalizar(int pag, Map<String, String> traducoes) async => [];
+  Future<(List<String>, List<String>, bool, List<Borda>)> analisar(int pag, List<Linha> linhas, Config cfg) async {
+    vezesAnalisar++;
+    final bs = bordas[_nomes[pag]] ?? const <Borda>[];
+    final textos = [for (final l in linhas) l.texto, for (final b in bs) b.texto];
+    return (textos, <String>[], textos.isEmpty, bs);
+  }
+
+  /// Traduções recebidas no finalizar, por página.
+  final finalizadas = <String, Map<String, String>>{};
+
+  @override
+  Future<List<Desenho>> finalizar(int pag, Map<String, String> traducoes) async {
+    finalizadas[_nomes[pag]!] = traducoes;
+    return [];
+  }
 
   @override
   Future<List<String>> compor(int pag, List<Camada> camadas, String pasta, String chave, int qualidade) async {
@@ -158,9 +171,11 @@ class MotorFalso extends MotorTraducao {
 
   /// Segura a tradução até completar (simula a espera da rede).
   Completer<void>? trava;
+  final textos = <String>[]; // o que chegou ao tradutor
   @override
   Future<String> traduzir(String texto) async {
     chamadas++;
+    textos.add(texto);
     if (trava != null) await trava!.future;
     if (erro != null) throw erro!;
     return mapa[texto] ?? 'tradução de $texto';
