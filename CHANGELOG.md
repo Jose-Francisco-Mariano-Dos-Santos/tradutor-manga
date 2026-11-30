@@ -1,5 +1,18 @@
 # Histórico de versões
 
+## App 2.1.1 (versionCode 3002) — 2026-11-29
+
+### Mais rápido
+- Análise da página ~2x mais rápida e limpeza/encaixe ~40% mais rápidos (as
+  contas são feitas só em volta de cada balão, não na janela inteira), com o
+  resultado idêntico ao de antes.
+
+### Corrigido
+- "Refazer" com o capítulo ainda traduzindo fazia uma página virar falha.
+- "Refazer" tocado enquanto a página estava sendo gravada era ignorado.
+- Tiras de webtoon gigantes não abrem mais várias ao mesmo tempo (o app podia
+  fechar por falta de memória em celular simples).
+
 ## App 2.1.0 (versionCode 3001) e script — 2026-11-29
 
 ### Novo (fase 9: imagem ruim, balão cortado, velocidade)
