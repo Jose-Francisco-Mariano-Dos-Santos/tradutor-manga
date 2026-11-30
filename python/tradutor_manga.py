@@ -3098,6 +3098,99 @@ class Resultado:
     baloes: int = 0
 
 
+# --------------------------------------------------------------------------
+# Balão cortado entre duas páginas (webtoon fatiado): a metade de baixo da
+# página e a de cima da seguinte são uma frase só. Mesmas regras do app
+# (app/lib/nucleo/emenda.dart).
+# --------------------------------------------------------------------------
+
+def _caminho_livre(img: np.ndarray, cor, x1: int, x2: int, ya: int, yb: int) -> bool:
+    """>= 80% das colunas do texto, entre ya e yb, só com a cor do fundo."""
+    if yb <= ya:
+        return True
+    passo = max(1, (x2 - x1) // 24)
+    cols = list(range(max(0, x1), min(img.shape[1], x2), passo))
+    if not cols:
+        return False
+    faixa = img[ya:yb, cols]
+    livres = (dist_cor(faixa, cor) <= 40).all(axis=0)
+    return livres.mean() >= 0.8
+
+
+def _toca_linha(r: Regiao, y: int) -> bool:
+    ry = y - r.y0
+    return 0 <= ry < r.area.shape[0] and bool(r.area[ry].any())
+
+
+def falas_na_borda(img: np.ndarray, falas: list[Grupo], cima_ok: bool = True,
+                   baixo_ok: bool = True) -> list[tuple[str, bool, float, float, Grupo]]:
+    """Falas que continuam além da borda: texto a até 3 letras da borda com
+    caminho livre até ela, ou balão cuja região toca a borda (o corte abre o
+    contorno e o balão nem sempre é reconhecido). Frase terminada não conta.
+    Devolve (texto, embaixo, x1, x2 em fração da largura, grupo)."""
+    H, W = img.shape[:2]
+    res = []
+    for g in falas:
+        if not g.original.strip():
+            continue
+        x1, y1, x2, y2 = g.caixa
+        perto = 3 * g.altura_letra
+        cima = cima_ok and y1 <= perto and _caminho_livre(img, g.cor, x1, x2, 0, y1)
+        baixo = baixo_ok and y2 >= H - perto and _caminho_livre(img, g.cor, x1, x2, y2, H)
+        if g.tipo == "balao" and g.regiao is not None:
+            cima = cima or (cima_ok and (_toca_linha(g.regiao, 0) or _toca_linha(g.regiao, 1)))
+            baixo = baixo or (baixo_ok and (_toca_linha(g.regiao, H - 1) or _toca_linha(g.regiao, H - 2)))
+        if cima == baixo:
+            continue
+        if baixo and re.search(r"[.!?。！？…][\"”’」』)）]*$", g.original.strip()):
+            continue                      # frase terminada não continua
+        res.append((g.original, baixo, x1 / W, x2 / W, g))
+    return res
+
+
+def parear_bordas(da_pagina, da_seguinte):
+    """Metade de baixo de uma página com a de cima da seguinte: as que se
+    sobrepõem na horizontal (>= 30% da mais estreita); cada uma num par só."""
+    pares = []
+    for a in (b for b in da_pagina if b[1]):
+        for b in (c for c in da_seguinte if not c[1]):
+            sob = min(a[3], b[3]) - max(a[2], b[2])
+            ref = min(a[3] - a[2], b[3] - b[2])
+            if ref > 0 and sob >= 0.3 * ref:
+                pares.append((sob / ref, a, b))
+    pares.sort(key=lambda p: -p[0])
+    usados, res = set(), []
+    for _, a, b in pares:
+        if id(a) in usados or id(b) in usados:
+            continue
+        usados.update((id(a), id(b)))
+        res.append((a, b))
+    return res
+
+
+def juntar_falas(a: str, b: str, idioma: str) -> str:
+    return a.strip() + IDIOMAS[idioma][3] + b.strip()
+
+
+def repartir(traducao: str, a: str, b: str) -> tuple[str, str]:
+    """Reparte a tradução da frase inteira entre as duas páginas, na
+    proporção do original, no espaço mais perto. Uma palavra só: fica em cima
+    e a de baixo recebe "…" (vazio deixaria o original)."""
+    t = traducao.strip()
+    la, lb = len(re.sub(r"\s", "", a)), len(re.sub(r"\s", "", b))
+    if not t or la + lb == 0:
+        return t, ""
+    alvo = round(len(t) * la / (la + lb))
+    espacos = [i for i, c in enumerate(t) if c == " "]
+    if not espacos:
+        return t, "…"
+    corte = min(espacos, key=lambda i: abs(i - alvo))
+    p1, p2 = t[:corte].strip(), t[corte:].strip()
+    if not p1 or not p2:
+        return t, "…"
+    return p1, p2
+
+
 class Motor:
     def __init__(self, origem: str, destino: str = "pt", fonte: str | None = None,
                  ocr: str = "auto", chave: str | None = None, estilo: str = "auto",
@@ -3117,6 +3210,9 @@ class Motor:
         self.fonte = Fonte(caminho)
         self.diag = Diagramador(self.fonte)
         self.cache_ocr = CacheOCR()
+        # metade de baixo de balão cortado, já traduzida pela página anterior:
+        # (imagem da página seguinte, [(x1, x2, tradução)])
+        self._para_seguinte: tuple[object, list] | None = None
 
     def preler(self, imagens: list[Image.Image]) -> list[Image.Image | None]:
         """Lê várias páginas de uma vez (OCR.space: junta tudo em poucos
@@ -3169,7 +3265,23 @@ class Motor:
 
     SEGMENTO = 12_000        # webtoon numa imagem só: processa em pedaços
 
-    def processar(self, img_pil: Image.Image) -> Resultado:
+    def processar(self, img_pil: Image.Image, seguinte: Image.Image | None = None) -> Resultado:
+        """[seguinte]: a próxima página (a mesma imagem que vai no próximo
+        processar): balão cortado na borda de baixo é traduzido junto com a
+        metade de cima dela."""
+        recebidas = []
+        anterior = getattr(self, "_para_seguinte", None)
+        if anterior is not None and anterior[0] is img_pil:
+            recebidas = anterior[1]
+        self._para_seguinte = None
+        self._recebidas, self._seguinte, self._mandar = recebidas, seguinte, []
+        try:
+            return self._processar_protegido(img_pil)
+        finally:
+            if seguinte is not None and self._mandar:
+                self._para_seguinte = (seguinte, self._mandar)
+
+    def _processar_protegido(self, img_pil: Image.Image) -> Resultado:
         img_pil = preparar_imagem(img_pil)
         try:
             return self._processar_inteira(img_pil)
@@ -3185,7 +3297,7 @@ class Motor:
 
     def _processar_inteira(self, img_pil: Image.Image) -> Resultado:
         if img_pil.height <= self.SEGMENTO * 4 // 3:
-            return self._processar(img_pil)
+            return self._processar(img_pil, True, True)
         # imagem gigante: corta em faixas sem texto (economiza memória no
         # celular) e junta de novo no fim
         img = np.array(img_pil)
@@ -3193,9 +3305,9 @@ class Motor:
         del img
         saida = Image.new("RGB", img_pil.size)
         estados, baloes = [], 0
-        for y0, y1 in cortes:
+        for i, (y0, y1) in enumerate(cortes):
             log(f"   trecho {y0}-{y1} de {img_pil.height}px")
-            r = self._processar(img_pil.crop((0, y0, img_pil.width, y1)))
+            r = self._processar(img_pil.crop((0, y0, img_pil.width, y1)), i == 0, i == len(cortes) - 1)
             saida.paste(r.imagem, (0, y0))
             estados.append(r.estado)
             baloes += r.baloes
@@ -3204,7 +3316,24 @@ class Motor:
                 return Resultado(saida, pior, baloes)
         return Resultado(saida, "sem_texto", baloes)
 
-    def _processar(self, img_pil: Image.Image) -> Resultado:
+    def _metade_de_cima_da_seguinte(self, W: int):
+        """Lê só o começo da página seguinte e devolve as falas que continuam
+        além da borda de cima dela (x em fração da largura)."""
+        seg = preparar_imagem(self._seguinte)
+        alt = min(seg.height, max(600, seg.width // 2))
+        faixa = np.array(seg.crop((0, 0, seg.width, alt)))
+        linhas, ok = self.ler(faixa)
+        linhas = filtrar_ruido(linhas, self.origem, faixa.shape[1], faixa.shape[0])
+        if not ok or not linhas:
+            return []
+        grupos = agrupar(faixa, linhas)
+        for g in grupos:
+            g.original = montar_original(g, self.origem)
+        falas = [g for g in grupos if g.tipo != "arte" and vale_traduzir(g.original)]
+        return falas_na_borda(faixa, falas, cima_ok=True, baixo_ok=False)
+
+    def _processar(self, img_pil: Image.Image, borda_cima: bool = False,
+                   borda_baixo: bool = False) -> Resultado:
         img = np.array(img_pil)
         H, W = img.shape[:2]
         linhas, ocr_ok = self.ler(img, getattr(img_pil, "_tm_chave", None))
@@ -3247,9 +3376,42 @@ class Motor:
             else:
                 falas.append(g)
         falas = ordem_de_leitura(falas, self.origem)
+        # balão cortado entre páginas
+        bordas = falas_na_borda(img, falas, borda_cima and bool(self._recebidas),
+                                borda_baixo and self._seguinte is not None)
+        ja_traduzidas: dict[int, str] = {}
+        for _, embaixo, x1, x2, g in bordas:          # metade de baixo: veio pronta
+            if embaixo:
+                continue
+            for r in self._recebidas:
+                sob, ref = min(x2, r[1]) - max(x1, r[0]), min(x2 - x1, r[1] - r[0])
+                if ref > 0 and sob >= 0.3 * ref:
+                    ja_traduzidas[id(g)] = r[2]
+                    break
+        pares = []
+        if any(b[1] for b in bordas):
+            try:
+                pares = parear_bordas(bordas, self._metade_de_cima_da_seguinte(W))
+            except Exception as e:
+                log(f"   [!] não consegui ler o começo da página seguinte ({e!r})")
+        juntas = {id(a[4]): (juntar_falas(a[0], b[0], self.origem), a, b) for a, b in pares}
+        enviar = [g for g in falas if id(g) not in ja_traduzidas]
         self.tradutor.falhou = False          # não herda falha da página anterior
-        trad_falas = self.tradutor.traduzir([g.original for g in falas]) if falas else []
+        trad_falas = self.tradutor.traduzir(
+            [juntas[id(g)][0] if id(g) in juntas else g.original for g in enviar]) if enviar else []
         falhou_falas = self.tradutor.falhou
+        trad_falas = list(trad_falas)
+        for i, (g, t) in enumerate(zip(enviar, trad_falas)):
+            if id(g) in juntas and t:
+                _, a, b = juntas[id(g)]
+                p1, p2 = repartir(t, a[0], b[0])
+                self._mandar.append((b[2], b[3], p2))
+                trad_falas[i] = p1
+        if juntas:
+            log(f"   {len(juntas)} fala(s) cortada(s) traduzida(s) junto com a página seguinte")
+        trad_falas_por = {id(g): t for g, t in zip(enviar, trad_falas)}
+        trad_falas_por.update(ja_traduzidas)
+        trad_falas = [trad_falas_por.get(id(g), "") for g in falas]
         trad_arte = self.tradutor.traduzir([g.original for g in frases_arte]) if frases_arte else []
         self.tradutor.falhou = self.tradutor.falhou or falhou_falas
         traducao = {id(g): t for g, t in zip(falas, trad_falas)}
@@ -3539,6 +3701,7 @@ def cmd_traduzir(args):
                   getattr(args, "sfx", None))
     falhas = 0
     prontas: dict[int, Image.Image] = {}
+    seguinte: tuple[int, Image.Image] | None = None   # página seguinte já aberta
     em_bloco = getattr(motor.leitor, "junta_paginas", False)
     for i, (nome, dados) in enumerate(paginas, 1):
         if em_bloco and (i - 1) % 8 == 0:   # nuvem: 8 páginas por vez = menos pedidos
@@ -3554,14 +3717,20 @@ def cmd_traduzir(args):
             del bloco
         log(f"[{i}/{len(paginas)}] {nome}")
         img = prontas.pop(i, None)
+        if seguinte is not None and seguinte[0] == i:
+            img = seguinte[1]        # a mesma imagem: recebe a metade do balão cortado
         if img is None:
             img = abrir_imagem(dados)
         if img is None:
             log("   imagem inválida, pulando")
             falhas += 1
             continue
+        prox = None
+        if i < len(paginas):
+            prox = prontas.get(i + 1) or abrir_imagem(paginas[i][1])
+        seguinte = (i + 1, prox) if prox is not None else None
         try:
-            res = motor.processar(img)
+            res = motor.processar(img, prox)
         except Exception as e:            # uma página ruim não derruba o capítulo
             log(f"   [!] erro nesta página ({e!r}); mantendo a original")
             res = Resultado(preparar_imagem(img), "falha_traducao")
@@ -3851,6 +4020,7 @@ class Trabalhador(threading.Thread):
         pendentes = [k for k in chaves if est["paginas"][k] not in ("ok", "sem_texto")]
         prelidas: set[str] = set()
         prontas: dict[str, Image.Image] = {}
+        seguinte: tuple[str, Image.Image] | None = None   # página seguinte já aberta
         em_bloco = getattr(m.leitor, "junta_paginas", False)
         for i, k in enumerate(chaves, 1):
             if nome in self.cancelar or not pasta.is_dir():
@@ -3880,16 +4050,31 @@ class Trabalhador(threading.Thread):
             self.atual = (nome, i, len(chaves))
             log(f"[{nome}] página {i}/{len(chaves)}")
             img = prontas.pop(k, None)
+            if seguinte is not None and seguinte[0] == k:
+                img = seguinte[1]    # a mesma imagem: recebe a metade do balão cortado
             if img is None:
                 try:
                     img = abrir_imagem((pasta / "orig" / f"{k}.img").read_bytes())
                 except OSError:
                     return                              # apagado no meio
+            # a seguinte só entra se também for traduzida agora (senão ficaria
+            # com a sua metade antiga e a frase sairia repetida)
+            seguinte = None
+            if i < len(chaves) and est["paginas"][chaves[i]] not in ("ok", "sem_texto"):
+                nk = chaves[i]
+                prox = prontas.get(nk)
+                if prox is None:
+                    try:
+                        prox = abrir_imagem((pasta / "orig" / f"{nk}.img").read_bytes())
+                    except OSError:
+                        prox = None
+                if prox is not None:
+                    seguinte = (nk, prox)
             if img is None:
                 est["paginas"][k] = "falha_ocr"
             else:
                 try:
-                    res = m.processar(img)
+                    res = m.processar(img, seguinte[1] if seguinte else None)
                     salvar_pagina(res.imagem, pasta, k)
                     est["paginas"][k] = res.estado
                 except OSError as e:

@@ -77,7 +77,7 @@ void main() {
 
     test('repartir no espaço mais perto da proporção do original', () {
       expect(repartir('olá tudo bem com você', '안녕', '하세요'), ('olá tudo', 'bem com você'));
-      expect(repartir('Sim', '네', '네'), ('Sim', ''), reason: 'uma palavra só fica em cima');
+      expect(repartir('Sim', '네', '네'), ('Sim', '…'), reason: 'uma palavra só fica em cima');
     });
   });
 

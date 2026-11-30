@@ -44,8 +44,9 @@ tradutor-manga/
 │   ├── tradutor_manga.py      script único v3.6 (referência do motor): OCR (EasyOCR/OCR.space),
 │   │                          tradutores web, motor da página, CLI `traduzir`, site Flask `web`,
 │   │                          ordem de capítulos (ORDENS) e de páginas (ORDENS_PAGINAS)
+│   │                          balão cortado entre páginas (falas_na_borda, parear_bordas, repartir; processar(img, seguinte))
 │   └── tests/
-│       ├── test_tradutor.py   onomatopeias, limpeza do OCR, máscaras, página sintética, .cbz
+│       ├── test_tradutor.py   onomatopeias, limpeza do OCR, máscaras, página sintética, .cbz, balão cortado
 │       ├── test_ordem.py      ordem dos capítulos (biblioteca e site)
 │       └── test_paginas.py    ordem das páginas (nomes UUID + hora do download reais)
 └── app/                       app Flutter (Android; Linux só para desenvolvimento)

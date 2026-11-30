@@ -106,16 +106,17 @@ List<(Borda, Borda)> parear(List<Borda> daPagina, List<Borda> daSeguinte) {
 String juntarFalas(String a, String b, String idioma) => '${a.trim()}${idiomas[idioma]?.junta ?? ' '}${b.trim()}';
 
 /// Reparte a tradução da frase inteira entre as duas páginas, proporcional ao
-/// tamanho de cada metade no original, cortando no espaço mais perto.
+/// tamanho de cada metade no original, cortando no espaço mais perto. Uma
+/// palavra só fica em cima e a de baixo recebe "…" (vazio deixaria o original).
 (String, String) repartir(String traducao, String a, String b) {
   final t = traducao.trim();
   final la = a.replaceAll(RegExp(r'\s'), '').length, lb = b.replaceAll(RegExp(r'\s'), '').length;
   if (t.isEmpty || la + lb == 0) return (t, '');
   final alvo = (t.length * la / (la + lb)).round();
   final espacos = [for (var i = 0; i < t.length; i++) if (t[i] == ' ') i];
-  if (espacos.isEmpty) return (t, ''); // uma palavra só: fica na 1ª página
+  if (espacos.isEmpty) return (t, '…'); // uma palavra só: fica na 1ª página
   final corte = espacos.reduce((p, q) => (p - alvo).abs() <= (q - alvo).abs() ? p : q);
   final p1 = t.substring(0, corte).trim(), p2 = t.substring(corte).trim();
-  if (p1.isEmpty || p2.isEmpty) return (t, ''); // uma palavra só: fica na 1ª página
+  if (p1.isEmpty || p2.isEmpty) return (t, '…');
   return (p1, p2);
 }

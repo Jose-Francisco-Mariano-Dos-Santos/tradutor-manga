@@ -275,3 +275,72 @@ class TestDeepl(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipIf(FONTE is None, "sem fonte TTF no sistema")
+class TestEmenda(unittest.TestCase):
+    """Balão cortado entre duas páginas (fase 9c): as metades vão juntas ao
+    tradutor e cada página fica com a sua parte (mesmas regras do app)."""
+
+    def test_repartir_e_parear(self):
+        self.assertEqual(tm.repartir("olá tudo bem com você", "안녕", "하세요"), ("olá tudo", "bem com você"))
+        self.assertEqual(tm.repartir("Sim", "네", "네"), ("Sim", "…"))
+        self.assertEqual(tm.juntar_falas("それでは", "また", "ja"), "それではまた")
+        a, b = ("안녕", True, 0.3, 0.5, None), ("하세요", False, 0.35, 0.55, None)
+        self.assertEqual(tm.parear_bordas([a, ("x", True, 0.8, 0.9, None)], [b, ("y", False, 0, 0.1, None)]),
+                         [(a, b)])
+
+    def _paginas(self):
+        f = tm.ImageFont.truetype(FONTE, 22)
+        p1, p2 = Image.new("RGB", (600, 400), "white"), Image.new("RGB", (600, 400), "white")
+        p1.putpixel((0, 0), (255, 0, 0))       # marca: o leitor falso sabe qual página é
+        ImageDraw.Draw(p1).text((200, 362), "ANNYEONG", font=f, fill="black")
+        ImageDraw.Draw(p2).text((210, 8), "HASEYO", font=f, fill="black")
+        return p1, p2
+
+    def _motor(self):
+        class Leitor(LeitorFalso):
+            def ler(self, img):
+                self.chamadas += 1
+                if tuple(img[0, 0]) == (255, 0, 0):
+                    return [tm.Linha(200, 364, 330, 388, "안녕", 0.9)]
+                return [tm.Linha(210, 10, 300, 34, "하세요", 0.9)]
+
+        class Tradutor(TradutorFalso):
+            def __init__(self):
+                self.textos = []
+
+            def traduzir(self, textos):
+                self.textos += textos
+                return ["olá tudo bem com você" if t == "안녕 하세요" else "sozinha" for t in textos]
+
+        m = motor_falso([])
+        m.leitor, m.tradutor = Leitor([]), Tradutor()
+        return m
+
+    def test_borda_achada_na_pagina(self):
+        p1, _ = self._paginas()
+        arr = np.array(p1)
+        gs = tm.agrupar(arr, [tm.Linha(200, 364, 330, 388, "안녕", 0.9)])
+        for g in gs:
+            g.original = "안녕"
+        b = tm.falas_na_borda(arr, gs)
+        self.assertEqual([(x[0], x[1]) for x in b], [("안녕", True)])
+        gs[0].original = "안녕."
+        self.assertEqual(tm.falas_na_borda(arr, gs), [], "frase terminada não continua")
+
+    def test_REGRESSAO_metades_traduzidas_juntas(self):
+        p1, p2 = self._paginas()
+        m = self._motor()
+        r1 = m.processar(p1, p2)
+        r2 = m.processar(p2)
+        self.assertEqual((r1.estado, r2.estado), ("ok", "ok"))
+        self.assertIn("안녕 하세요", m.tradutor.textos)
+        self.assertNotIn("하세요", m.tradutor.textos, "a metade de baixo não vai sozinha")
+
+    def test_sem_a_seguinte_traduz_sozinha(self):
+        p1, p2 = self._paginas()
+        m = self._motor()
+        m.processar(p1)                        # sem a seguinte (última página / já pronta)
+        m.processar(p2)
+        self.assertEqual(m.tradutor.textos, ["안녕", "하세요"])
