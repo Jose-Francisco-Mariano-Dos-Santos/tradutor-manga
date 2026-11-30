@@ -33,6 +33,7 @@ Uint8List png(int w, int h) {
 class TrilhaFalsa implements Trilha {
   final ordem = <String>[]; // páginas abertas, na ordem
   final abertas = <int>{};
+  int maxAbertas = 0; // páginas abertas ao mesmo tempo (memória)
   int vezesAnalisar = 0;
   int largura = 800; // da página aberta
   Duration atraso;
@@ -47,6 +48,7 @@ class TrilhaFalsa implements Trilha {
     await Future<void>.delayed(atraso);
     if (!File(caminho).existsSync()) throw const FileSystemException('sumiu');
     abertas.add(pag);
+    if (abertas.length > maxAbertas) maxAbertas = abertas.length;
     ordem.add(caminho.split('/').last.split('.').first);
     _nomes[pag] = ordem.last;
     letras.add(letra);
@@ -93,8 +95,12 @@ class TrilhaFalsa implements Trilha {
     return [];
   }
 
+  /// Chamado ao gravar cada página (ex.: refazer no meio da rodada).
+  void Function(String chave)? aoCompor;
+
   @override
   Future<List<String>> compor(int pag, List<Camada> camadas, String pasta, String chave, int qualidade) async {
+    aoCompor?.call(chave);
     abertas.remove(pag);
     File('$pasta/${chave}_0.jpg').writeAsBytesSync([1, 2, 3]);
     return ['${chave}_0.jpg'];

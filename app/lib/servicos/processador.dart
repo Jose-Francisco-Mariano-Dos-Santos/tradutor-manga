@@ -123,6 +123,7 @@ class Processador extends ChangeNotifier {
   String? aviso; // ex.: baixando o idioma, tradutor indisponível
   final _prioridade = <String, String>{}; // capítulo -> página na tela
   final _emAndamento = <String>{};
+  final _refazerDepois = <String>{}; // refazer pedido com a página em andamento
   final _cancelados = <String>{};
   var _seqPag = 0;
   Future<void>? _rodando;
@@ -134,6 +135,18 @@ class Processador extends ChangeNotifier {
 
   /// Páginas em andamento ao mesmo tempo em cada trilha.
   static const paginasPorTrilha = 2;
+
+  /// Teto de pixels das páginas em andamento (memória do celular barato: ~10
+  /// bytes por pixel entre imagem, máscaras e faixas do OCR). Página comum
+  /// (≤ 3 MP) não chega perto; tira de webtoon espera a vez. Uma página maior
+  /// que o teto roda sozinha.
+  static const pixelsEmAndamento = 24000000;
+  final _orcamento = _Orcamento(pixelsEmAndamento);
+
+  int _pixelsDe(Capitulo c, String k) {
+    final d = c.dims[k];
+    return d == null ? 0 : d[0] * d[1];
+  }
 
   void _medir(String etapa, Stopwatch sw) {
     final l = etapas.putIfAbsent(etapa, () => []);
@@ -203,7 +216,11 @@ class Processador extends ChangeNotifier {
     if (tudo) c.alerta = ''; // volta se o problema continuar
     for (final k in c.chaves) {
       final v = c.paginas[k]!;
-      if (tudo || v.startsWith('falha') || v == 'pendente') c.paginas[k] = 'pendente';
+      if (tudo || v.startsWith('falha') || v == 'pendente') {
+        c.paginas[k] = 'pendente';
+        // em andamento: o fim dela marcaria "pronta" por cima do pedido
+        if (_emAndamento.contains('${c.nome}/$k')) _refazerDepois.add('${c.nome}/$k');
+      }
     }
     enfileirar(c);
   }
@@ -370,10 +387,17 @@ class Processador extends ChangeNotifier {
   Future<void> _rodarPagina(Trilha t, Capitulo c, String k, Ocr ocr, Tradutor trad, _Emendas em,
       {bool puxada = false}) async {
     _emAndamento.add('${c.nome}/$k');
+    // página gigante (webtoon) espera a vez; a puxada por uma vizinha não
+    // (a vizinha já segura a parte dela e espera esta)
+    final px = puxada ? 0 : _pixelsDe(c, k);
+    await _orcamento.reservar(px);
     try {
       await _pagina(t, c, k, ocr, trad, em, puxada: puxada);
     } finally {
+      _orcamento.liberar(px);
       _emAndamento.remove('${c.nome}/$k');
+      // pediram refazer enquanto ela era feita: volta para a fila
+      if (_refazerDepois.remove('${c.nome}/$k')) c.paginas[k] = 'pendente';
     }
     if (_cancelados.contains(c.nome)) return;
     c.salvar();
@@ -383,6 +407,7 @@ class Processador extends ChangeNotifier {
   Future<void> _pagina(Trilha t, Capitulo c, String k, Ocr ocr, Tradutor trad, _Emendas em,
       {bool puxada = false}) async {
     em.iniciadas.add(k);
+    em.recomecar(k); // a mesma página de novo nesta rodada (refazer no meio)
     final ch = c.chaves, i = ch.indexOf(k);
     final anterior = i > 0 ? ch[i - 1] : null, seguinte = i >= 0 && i + 1 < ch.length ? ch[i + 1] : null;
     final sw = Stopwatch()..start();
@@ -410,7 +435,7 @@ class Processador extends ChangeNotifier {
       se.reset();
       final (falas, arte, semTexto, bordas) = await t.analisar(pag, linhas, c.cfg);
       _medir('analisar', se);
-      em.borda(k).complete(bordas); // antes de qualquer espera: a vizinha nunca trava
+      if (!em.borda(k).isCompleted) em.borda(k).complete(bordas); // antes de esperar: a vizinha nunca trava
       final textos = {...falas, ...arte};
       // metade de baixo de um balão cortado: vem traduzida pela página de cima
       var recebidas = const <String, String>{};
@@ -671,5 +696,38 @@ class _Emendas {
   final puxadas = <Future<void>>[];
 
   Completer<List<Borda>> borda(String k) => _bordas.putIfAbsent(k, Completer.new);
+
+  /// Página processada de novo na mesma rodada: bordas novas (quem já leu as
+  /// antigas não precisa mais delas).
+  void recomecar(String k) {
+    if (_bordas[k]?.isCompleted ?? false) _bordas.remove(k);
+  }
   Completer<Map<String, String>> parte(String k) => _partes.putIfAbsent(k, Completer.new);
+}
+
+/// Pixels em andamento: espera enquanto a página não couber (a 1ª sempre cabe).
+class _Orcamento {
+  final int limite;
+  var uso = 0;
+  final _espera = <(int, Completer<void>)>[];
+  _Orcamento(this.limite);
+
+  Future<void> reservar(int px) {
+    if (_espera.isEmpty && (uso == 0 || uso + px <= limite)) {
+      uso += px;
+      return Future.value();
+    }
+    final c = Completer<void>();
+    _espera.add((px, c));
+    return c.future;
+  }
+
+  void liberar(int px) {
+    uso -= px;
+    while (_espera.isNotEmpty && (uso == 0 || uso + _espera.first.$1 <= limite)) {
+      final (p, c) = _espera.removeAt(0);
+      uso += p;
+      c.complete();
+    }
+  }
 }

@@ -87,7 +87,8 @@ tradutor-manga/
     │   │   └── sfx_tabelas.dart GERADO do Python (_SFX_*, riso): não editar à mão
     │   ├── servicos/          tudo que depende do aparelho
     │   │   ├── processador.dart esteira: Ambiente/Trilha/Ocr (injetáveis), fila, 2 páginas por trilha
-    │   │   │                    (paginasPorTrilha: OCR/rede de uma enquanto a outra usa o isolate), tempo por etapa
+    │   │   │                    (paginasPorTrilha: OCR/rede de uma enquanto a outra usa o isolate; teto de pixels em andamento,
+    │   │   │                    _Orcamento: tira de webtoon espera a vez), _refazerDepois, tempo por etapa
     │   │   │                    (etapas/resumoEtapas), letra por capítulo (_ampliarSePreciso), _repescar, _Emendas (bordas publicadas antes de
     │   │   │                    esperar; a de cima traduz a frase inteira e entrega a parte da de baixo; puxa a vizinha
     │   │   │                    da fila), prioridade da página na tela,

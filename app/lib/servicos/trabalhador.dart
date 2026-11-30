@@ -268,7 +268,8 @@ List<Object?> _faixas(Img img, double? letra, double alvoPx) {
           interpolation: escala < 1.0 ? cv.INTER_AREA : cv.INTER_CUBIC);
     }
     final rgba = cv.cvtColor(alvo, cv.COLOR_RGB2RGBA);
-    faixas.add([a, escala, rgba.cols, rgba.rows, TransferableTypedData.fromList([Uint8List.fromList(rgba.data)])]);
+    // fromList já copia da memória nativa (antes de liberar o Mat): sem cópia extra
+    faixas.add([a, escala, rgba.cols, rgba.rows, TransferableTypedData.fromList([rgba.data])]);
     for (final m in {rec, alvo, rgba}) {
       m.dispose();
     }

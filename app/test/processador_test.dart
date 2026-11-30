@@ -244,4 +244,55 @@ void main() {
     expect(cap.versao.values.toSet(), {2}); // cada página feita 2 vezes
     amb.apagar();
   });
+
+  test('REGRESSÃO: refazer no meio da rodada (página processada 2 vezes) não vira falha', () async {
+    final (p, amb, cap) = await preparar(paginas: 3, trilhas: 1);
+    var vezes = 0;
+    amb.trilhas.single.aoCompor = (k) {
+      if (k == '002' && vezes++ == 0) p.refazer(cap, tudo: true); // 001 (pronta) volta para a fila desta rodada
+    };
+    p.enfileirar(cap);
+    await p.ocioso().timeout(const Duration(seconds: 10));
+    expect(cap.paginas.values.toSet(), {'ok'});
+    expect(cap.versao['001'], greaterThanOrEqualTo(2));
+    amb.apagar();
+  });
+
+  test('REGRESSÃO: refazer enquanto a própria página está sendo feita não se perde', () async {
+    final (p, amb, cap) = await preparar(paginas: 2, trilhas: 1);
+    var vezes = 0;
+    amb.trilhas.single.aoCompor = (k) {
+      if (k == '001' && vezes++ == 0) p.refazer(cap, tudo: true); // 001 ainda em andamento
+    };
+    p.enfileirar(cap);
+    await p.ocioso().timeout(const Duration(seconds: 10));
+    expect(cap.paginas.values.toSet(), {'ok'});
+    expect(cap.versao['001'], 2, reason: 'o pedido de refazer vale para a página em andamento');
+    amb.apagar();
+  });
+
+  test('memória: páginas gigantes (webtoon) não abrem juntas; páginas comuns sim', () async {
+    final (p, amb, cap) = await preparar(paginas: 4, trilhas: 2);
+    for (final t in amb.trilhas) {
+      t.atraso = const Duration(milliseconds: 20);
+    }
+    for (final k in cap.chaves) {
+      cap.dims[k] = [800, 20000]; // 16 MP cada: duas passam do teto
+    }
+    p.enfileirar(cap);
+    await p.ocioso().timeout(const Duration(seconds: 10));
+    expect(cap.paginas.values.toSet(), {'ok'});
+    expect(amb.trilhas.map((t) => t.maxAbertas).reduce((a, b) => a + b), lessThanOrEqualTo(2));
+    expect(amb.trilhas.every((t) => t.maxAbertas <= 1), isTrue);
+
+    final (p2, amb2, cap2) = await preparar(paginas: 6, trilhas: 2);
+    for (final t in amb2.trilhas) {
+      t.atraso = const Duration(milliseconds: 20);
+    }
+    p2.enfileirar(cap2);
+    await p2.ocioso();
+    expect(amb2.trilhas.any((t) => t.maxAbertas == 2), isTrue, reason: 'página comum: 2 por trilha');
+    amb.apagar();
+    amb2.apagar();
+  });
 }
