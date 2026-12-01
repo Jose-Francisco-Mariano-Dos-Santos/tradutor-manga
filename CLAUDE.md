@@ -272,20 +272,20 @@ Diagnóstico com páginas reais: `app/tool/grupos.dart` (como as falas são agru
 
 ## Espaço em disco (a pasta já chegou a 11 GB)
 
-O código + git ocupa ~10 MB; o resto é cache e APK. Meta: a pasta inteira **abaixo de ~1 GB** fora de sessões de build.
+O código + git ocupa ~10 MB; o resto é cache e APK. Limite: a pasta inteira **não pode passar de 5 GB**; abaixo disso, o cache de build pode ficar (deixa os builds rápidos).
 
 | O que | Tamanho típico | Regenerável? | Regra |
 |---|---|---|---|
-| `app/build/` | até 5 GB (`test_cache` 1,4 GB, `opencv_core` 0,6 GB) | sim, qualquer build | apagar ao fim da sessão de trabalho/release |
+| `app/build/` | até 5 GB (`test_cache` 1,4 GB, `opencv_core` 0,6 GB) | sim, qualquer build | apagar quando a pasta passar de 5 GB |
 | `app/.dart_tool/` | até 3 GB | sim (`flutter pub get`) | apagar junto com `app/build/` |
 | `app/android/{.gradle,build,.kotlin}/` | centenas de MB | sim | idem |
 | `dist/antigas/` | ~210 MB **por versão** | sim (`git checkout vX.Y.Z` + `scripts/release.sh`) | só a versão anterior; `release.sh` apaga as mais velhas sozinho |
 | `dist/atual/` | ~220 MB | sim | manter (é o que se distribui) |
 
-- **Limpar** (no fim da sessão ou ao terminar um release, depois de copiar os APKs):
+- **Limpar** (quando a pasta passar de 5 GB, depois de copiar os APKs):
   `cd app && flutter clean` (ou `rm -rf app/build app/.dart_tool app/android/.gradle app/android/build app/android/.kotlin`).
   Não limpar no meio de uma sequência de builds: o próximo build demora vários minutos a mais.
-- **Conferir** antes de encerrar: `du -sh ~/Projetos/tradutor-manga` — passou de 1 GB, limpar.
+- **Conferir** antes de encerrar: `du -sh ~/Projetos/tradutor-manga` — passou de 5 GB, limpar.
 - **Nunca** versionar APK/AAB, `.aar`, páginas de mangá ou saídas de benchmark; arquivos de experimento vão no
   scratchpad ou em `/tmp` e são apagados ao terminar.
 - Saídas de `tool/*.dart` compiladas (`dart compile exe`) vão para `/tmp`, nunca para dentro do repositório.
@@ -299,7 +299,7 @@ O código + git ocupa ~10 MB; o resto é cache e APK. Meta: a pasta inteira **ab
 3. Implementar com testes → `scripts/testar.sh` → commit (mensagem em português, `tipo(área): resumo` + porquê).
 4. Release: subir `version:` em `app/pubspec.yaml`, `CHANGELOG.md`, `scripts/release.sh`, `git tag vX.Y.Z`.
 5. Ao fechar uma fase: marcar no `implementation_plan.md`, atualizar a árvore e registrar padrões novos aqui.
-6. Ao encerrar a sessão: limpar os caches de build (ver "Espaço em disco") e conferir o tamanho da pasta.
+6. Ao encerrar a sessão: conferir o tamanho da pasta; passou de 5 GB, limpar os caches de build (ver "Espaço em disco").
 
 ## Estado do plano
 
