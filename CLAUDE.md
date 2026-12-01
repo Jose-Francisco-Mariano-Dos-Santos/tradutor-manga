@@ -27,7 +27,7 @@ tradutor-manga/
 ├── CHANGELOG.md               o que mudou em cada versão (app e script)
 ├── .gitignore                 build/, .dart_tool/, dist/, *.apk, chaves (*.jks, key.properties)
 ├── .github/workflows/ci.yml   CI: testes Python (com/sem C), flutter analyze/test, APK + conferência R8
-├── dist/                      (fora do git) APKs: atual/ = versão nova, antigas/<versão>/ = anteriores
+├── dist/                      (fora do git) APKs: atual/ = versão nova, antigas/<versão>/ = só a anterior
 ├── docs/
 │   ├── plano_app.md           plano original do app Flutter + situação das fases antigas
 │   ├── arquitetura_python.md  pipeline do script e otimizações da v3.6 (tabela de tempos)
@@ -270,6 +270,28 @@ Diagnóstico com páginas reais: `app/tool/grupos.dart` (como as falas são agru
 - Motor de tradução novo: classe em `servicos/traducao/`, ficha em `motoresOnline`, caso em `criarMotorOnline`,
   teste com `MockClient`; erro de servidor sempre por `pedirJson` (mensagem legível + `status`).
 
+## Espaço em disco (a pasta já chegou a 11 GB)
+
+O código + git ocupa ~10 MB; o resto é cache e APK. Meta: a pasta inteira **abaixo de ~1 GB** fora de sessões de build.
+
+| O que | Tamanho típico | Regenerável? | Regra |
+|---|---|---|---|
+| `app/build/` | até 5 GB (`test_cache` 1,4 GB, `opencv_core` 0,6 GB) | sim, qualquer build | apagar ao fim da sessão de trabalho/release |
+| `app/.dart_tool/` | até 3 GB | sim (`flutter pub get`) | apagar junto com `app/build/` |
+| `app/android/{.gradle,build,.kotlin}/` | centenas de MB | sim | idem |
+| `dist/antigas/` | ~210 MB **por versão** | sim (`git checkout vX.Y.Z` + `scripts/release.sh`) | só a versão anterior; `release.sh` apaga as mais velhas sozinho |
+| `dist/atual/` | ~220 MB | sim | manter (é o que se distribui) |
+
+- **Limpar** (no fim da sessão ou ao terminar um release, depois de copiar os APKs):
+  `cd app && flutter clean` (ou `rm -rf app/build app/.dart_tool app/android/.gradle app/android/build app/android/.kotlin`).
+  Não limpar no meio de uma sequência de builds: o próximo build demora vários minutos a mais.
+- **Conferir** antes de encerrar: `du -sh ~/Projetos/tradutor-manga` — passou de 1 GB, limpar.
+- **Nunca** versionar APK/AAB, `.aar`, páginas de mangá ou saídas de benchmark; arquivos de experimento vão no
+  scratchpad ou em `/tmp` e são apagados ao terminar.
+- Saídas de `tool/*.dart` compiladas (`dart compile exe`) vão para `/tmp`, nunca para dentro do repositório.
+- Fora da pasta, mas do mesmo projeto: `~/.gradle/caches` e `~/.pub-cache` crescem com o tempo; se o disco
+  apertar, `flutter pub cache clean` e `rm -rf ~/.gradle/caches/` (só com aviso ao usuário: o próximo build baixa tudo de novo).
+
 ## Fluxo de trabalho
 
 1. Ler `implementation_plan.md` (fase atual e decisões) antes de começar.
@@ -277,6 +299,7 @@ Diagnóstico com páginas reais: `app/tool/grupos.dart` (como as falas são agru
 3. Implementar com testes → `scripts/testar.sh` → commit (mensagem em português, `tipo(área): resumo` + porquê).
 4. Release: subir `version:` em `app/pubspec.yaml`, `CHANGELOG.md`, `scripts/release.sh`, `git tag vX.Y.Z`.
 5. Ao fechar uma fase: marcar no `implementation_plan.md`, atualizar a árvore e registrar padrões novos aqui.
+6. Ao encerrar a sessão: limpar os caches de build (ver "Espaço em disco") e conferir o tamanho da pasta.
 
 ## Estado do plano
 

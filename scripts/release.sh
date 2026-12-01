@@ -24,6 +24,12 @@ for f in "$atual"/TradutorDeManga-*.apk; do
   mkdir -p "$raiz/dist/antigas/$v"
   mv "$f" "$raiz/dist/antigas/$v/"
 done
+# espaço em disco: só a versão anterior fica em antigas/ (as outras saem da tag vX.Y.Z se precisar)
+if [ -d "$raiz/dist/antigas" ]; then
+  ls -1 "$raiz/dist/antigas" | sort -V | head -n -1 | while read -r velha; do
+    rm -rf "$raiz/dist/antigas/$velha"
+  done
+fi
 cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "$atual/TradutorDeManga-$versao-64bits.apk"
 cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "$atual/TradutorDeManga-$versao-32bits.apk"
 
