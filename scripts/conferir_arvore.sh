@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Falha se algum arquivo versionado não estiver citado na árvore do CLAUDE.md.
+# Falha se algum arquivo versionado não estiver citado na árvore de docs/estrutura.md.
 # (A árvore é o primeiro lugar onde se procura informação no projeto.)
 set -euo pipefail
 raiz="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$raiz"
-mapa=CLAUDE.md
+mapa=docs/estrutura.md
 faltando=0
 while IFS= read -r arq; do
   case "$arq" in
@@ -12,12 +12,12 @@ while IFS= read -r arq; do
   esac
   nome=$(basename "$arq")
   if ! grep -qF "$nome" "$mapa"; then
-    echo "fora da árvore do CLAUDE.md: $arq"
+    echo "fora da árvore de docs/estrutura.md: $arq"
     faltando=1
   fi
 done < <(git ls-files --cached --others --exclude-standard)
 if [ "$faltando" = 1 ]; then
-  echo "ERRO: atualize a árvore do CLAUDE.md com os arquivos acima"
+  echo "ERRO: atualize a árvore de docs/estrutura.md com os arquivos acima"
   exit 1
 fi
-echo "ok: árvore do CLAUDE.md cobre todos os arquivos versionados"
+echo "ok: árvore de docs/estrutura.md cobre todos os arquivos versionados"

@@ -1,34 +1,20 @@
-# CLAUDE.md — Tradutor de Mangá
+# Estrutura do projeto
 
-Traduz páginas de mangá/manhwa/manhua: OCR → apaga o texto original → traduz → encaixa no balão.
-Dois produtos no mesmo repositório: **app Android** (`app/`, Flutter) e **script** (`python/tradutor_manga.py`, PC/Termux/iOS, com site Flask).
-Idioma do projeto (código, commits, docs, conversa): **português**.
+Mapa de onde fica cada coisa. Ao criar, mover ou apagar um arquivo versionado, atualize
+este documento no mesmo commit: `scripts/conferir_arvore.sh` (no `scripts/testar.sh` e no CI)
+falha se algum arquivo versionado não estiver citado aqui.
 
-## Como buscar informação (obrigatório)
-
-1. **Primeiro esta árvore.** Ela diz em qual arquivo está cada coisa; abra direto o arquivo
-   indicado (e só o trecho necessário) em vez de varrer pasta por pasta.
-2. **Depois busca dirigida**: Grep/Glob só dentro da pasta que a árvore apontou, pelo nome da
-   função/classe citada aqui.
-3. **Busca ampla** (o repositório todo) só se a árvore não responder — e então **atualize a
-   árvore** com o que encontrou.
-4. **Manter a árvore em dia:** arquivo criado, movido ou apagado → atualizar esta seção no mesmo
-   commit. `scripts/conferir_arvore.sh` (roda no `scripts/testar.sh` e no CI) falha se algum
-   arquivo versionado não estiver citado aqui.
-
-## Árvore do projeto
+## Árvore
 
 ```
 tradutor-manga/
-├── CLAUDE.md                  este mapa (ler primeiro)
-├── implementation_plan.md     plano em andamento: fases 1–7, decisões, fontes
-├── task.md                    checklist da fase em execução
 ├── README.md                  instalar, compartilhar APK, desenvolver, assinatura
 ├── CHANGELOG.md               o que mudou em cada versão (app e script)
 ├── .gitignore                 build/, .dart_tool/, dist/, *.apk, chaves (*.jks, key.properties)
 ├── .github/workflows/ci.yml   CI: testes Python (com/sem C), flutter analyze/test, APK + conferência R8
 ├── dist/                      (fora do git) APKs: atual/ = versão nova, antigas/<versão>/ = só a anterior
 ├── docs/
+│   ├── estrutura.md           este mapa (ler primeiro)
 │   ├── plano_app.md           plano original do app Flutter + situação das fases antigas
 │   ├── arquitetura_python.md  pipeline do script e otimizações da v3.6 (tabela de tempos)
 │   ├── logo.svg, logo.png     logo (livro com あ 한 中), GERADOS por scripts/gerar_icone.py
@@ -239,69 +225,3 @@ cd app && dart compile exe tool/bench.dart -o /tmp/b && /tmp/b    # benchmark AO
 cd python && python3 -m unittest discover -s tests                # TRADUTOR_SO_NUMPY=1 = caminho do Termux
 ```
 Diagnóstico com páginas reais: `app/tool/grupos.dart` (como as falas são agrupadas; `--plano` mostra colisões), `app/tool/corrigir.dart` (correção do OCR).
-
-## Regras que já custaram caro
-
-- **Sempre validar o APK release** (`scripts/release.sh`). O R8 já removeu classes do ML Kit e quebrou a tradução no celular do usuário (v1.0.0). Regras em `app/android/app/proguard-rules.pro`; o build *profile* também passa pelo R8 de propósito.
-- **Teste no aparelho só pelo app de teste** `…tradutor_manga.teste` (build profile). Nunca instalar/desinstalar o pacote normal em teste: apaga os capítulos do usuário.
-- **Celular do usuário** (moto g75, USB) **só com aviso**: ele usa o aparelho. Peça antes de conectar/usar. Diagnóstico com dados reais: instalar o build *debug* por cima (mesma chave), ler com `adb shell run-as com.tradutormanga.tradutor_manga`, depois reinstalar o release.
-- **PC tem 6 GB de RAM**: emulador + Gradle juntos derrubam o emulador. Compilar primeiro, ligar o emulador depois.
-- **versionCode** sobe a cada release e é igual em todos os APKs (`force-version-code-ignoring-abi`); atual em `app/pubspec.yaml` (2.1.1+3002). A 1.0.0 distribuída usava 2001.
-- APK assinado com a **chave de debug deste PC** (atualizações só instalam por cima se compiladas aqui).
-- Otimização do motor = mesmo resultado: rodar `tool/digital.dart` antes e depois (impressões iguais).
-  Máscara do tamanho da janela é o que pesa: fazer a conta no recorte (caixa + folga que a operação enxerga).
-- `nucleo/` não pode importar Flutter (`dart:ui`), senão sai do isolate e dos testes do host.
-- Experimento com páginas reais do usuário: arquivos só no scratchpad/fora do git (nada de mangá real em fixtures).
-- Velocidade importa (alvo: celular de até R$ 700): nada de laço por pixel na thread da interface; máscaras no isolate, OpenCV para codecs/inpaint.
-- Mudou o que vai para o tradutor? Suba `Tradutor.versaoCache` (senão traduções velhas voltam do cache).
-- Esperar outra página na esteira: publicar o que a vizinha precisa **antes** de esperar e sempre completar
-  no `finally` (ver `_Emendas`); com 1 trilha, a vizinha na fila é puxada, senão trava.
-- Balão cortado pela borda não vira `balao` (o corte abre o contorno): não confiar só na região do grupo.
-- Correção de bug = teste de regressão que **falha sem a correção** (conferir revertendo).
-- Chaves de API só em `flutter_secure_storage` (`Cofre`); nunca em `estado.json`, `tradutores.json`, `.cbz` ou git
-  (teste "a chave não vai para nenhum arquivo" em `traducao_online_test.dart`).
-- Teste com HTTP de verdade (servidor no loopback) só com `test()`: o binding do `testWidgets` responde 400
-  a todo pedido HTTP do arquivo inteiro (`compartilhar_test.dart` fica sem widgets).
-- **Cores só do tema** (`ui/tema.dart`: `context.cores`, `context.extras.aviso`): nada de `Colors.amber`/`Color(0x…)`
-  soltos nas telas (temas claros ficariam ilegíveis). Cor nova com função = campo em `CoresExtras`; preset novo
-  passa sozinho pelo teste de contraste em `aparencia_test.dart`.
-- Animação que repete para sempre trava o `pumpAndSettle` dos testes: toque N vezes e pare (ver `LogoAnimado`).
-- Mudou o formato do pacote (`tradutor.json`)? Suba `versaoPacote` (o app velho recusa com mensagem clara).
-- Motor de tradução novo: classe em `servicos/traducao/`, ficha em `motoresOnline`, caso em `criarMotorOnline`,
-  teste com `MockClient`; erro de servidor sempre por `pedirJson` (mensagem legível + `status`).
-
-## Espaço em disco (a pasta já chegou a 11 GB)
-
-O código + git ocupa ~10 MB; o resto é cache e APK. Limite: a pasta inteira **não pode passar de 5 GB**; abaixo disso, o cache de build pode ficar (deixa os builds rápidos).
-
-| O que | Tamanho típico | Regenerável? | Regra |
-|---|---|---|---|
-| `app/build/` | até 5 GB (`test_cache` 1,4 GB, `opencv_core` 0,6 GB) | sim, qualquer build | apagar quando a pasta passar de 5 GB |
-| `app/.dart_tool/` | até 3 GB | sim (`flutter pub get`) | apagar junto com `app/build/` |
-| `app/android/{.gradle,build,.kotlin}/` | centenas de MB | sim | idem |
-| `dist/antigas/` | ~210 MB **por versão** | sim (`git checkout vX.Y.Z` + `scripts/release.sh`) | só a versão anterior; `release.sh` apaga as mais velhas sozinho |
-| `dist/atual/` | ~220 MB | sim | manter (é o que se distribui) |
-
-- **Limpar** (quando a pasta passar de 5 GB, depois de copiar os APKs):
-  `cd app && flutter clean` (ou `rm -rf app/build app/.dart_tool app/android/.gradle app/android/build app/android/.kotlin`).
-  Não limpar no meio de uma sequência de builds: o próximo build demora vários minutos a mais.
-- **Conferir** antes de encerrar: `du -sh ~/Projetos/tradutor-manga` — passou de 5 GB, limpar.
-- **Nunca** versionar APK/AAB, `.aar`, páginas de mangá ou saídas de benchmark; arquivos de experimento vão no
-  scratchpad ou em `/tmp` e são apagados ao terminar.
-- Saídas de `tool/*.dart` compiladas (`dart compile exe`) vão para `/tmp`, nunca para dentro do repositório.
-- Fora da pasta, mas do mesmo projeto: `~/.gradle/caches` e `~/.pub-cache` crescem com o tempo; se o disco
-  apertar, `flutter pub cache clean` e `rm -rf ~/.gradle/caches/` (só com aviso ao usuário: o próximo build baixa tudo de novo).
-
-## Fluxo de trabalho
-
-1. Ler `implementation_plan.md` (fase atual e decisões) antes de começar.
-2. Mudança grande: atualizar o plano e esperar aprovação do usuário.
-3. Implementar com testes → `scripts/testar.sh` → commit (mensagem em português, `tipo(área): resumo` + porquê).
-4. Release: subir `version:` em `app/pubspec.yaml`, `CHANGELOG.md`, `scripts/release.sh`, `git tag vX.Y.Z`.
-5. Ao fechar uma fase: marcar no `implementation_plan.md`, atualizar a árvore e registrar padrões novos aqui.
-6. Ao encerrar a sessão: conferir o tamanho da pasta; passou de 5 GB, limpar os caches de build (ver "Espaço em disco").
-
-## Estado do plano
-
-Fases (ver `implementation_plan.md`): 1 tradutores online (DeepL, Groq, Microsoft, Gemini, LibreTranslate + offline) · 2 texto fora de balão + reconstrução (PatchMatch, borrão guiado) · 3 pastas/favoritos/lixeira/seleção · 4 PDF/tar/tar.gz · 5 perfil e estatísticas · 6 senha · 7 compartilhar por pacote e link na Wi-Fi (7b: Magic Wormhole) · 9 ler imagem ruim (escala pela letra, repescagem), balão cortado entre páginas, 2 páginas por trilha.
-Fases 1–9 feitas (app 1.4.0–2.1.0; 8 = logo e visual; 9 = imagem ruim, balão cortado, velocidade). **Próxima: 7b (link pela internet com Magic Wormhole), se a Wi-Fi não bastar.**

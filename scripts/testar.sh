@@ -8,7 +8,7 @@
 set -euo pipefail
 raiz="$(cd "$(dirname "$0")/.." && pwd)"
 
-echo "==> árvore do CLAUDE.md"
+echo "==> árvore de docs/estrutura.md"
 "$raiz/scripts/conferir_arvore.sh"
 
 echo "==> Python"

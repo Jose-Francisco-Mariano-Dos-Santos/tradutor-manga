@@ -9,7 +9,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: CLAUDE.md cobre todos os arquivos
+      - name: docs/estrutura.md cobre todos os arquivos
         run: scripts/conferir_arvore.sh
 
   python:

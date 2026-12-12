@@ -36,6 +36,9 @@ WhatsApp/Telegram. Versões novas instalam por cima e mantêm os capítulos
 
 ## Desenvolvimento
 
+Mapa de onde fica cada coisa e comandos do dia a dia: [`docs/estrutura.md`](docs/estrutura.md).
+Arquitetura do script: [`docs/arquitetura_python.md`](docs/arquitetura_python.md).
+
 Pré-requisitos: Flutter (stable), Android SDK, Python 3 com `numpy` e `Pillow`.
 
 ```bash
